@@ -9,6 +9,7 @@ import Fastify from 'fastify';
 import { identify, proxyProtocolListener } from './auth.js';
 import { config } from './config.js';
 import { backupTo, failInterruptedBuilds } from './db.js';
+import { registerDownloads } from './downloads.js';
 import { cache } from './k8s/cache.js';
 import { startLanCertSync } from './k8s/lantls.js';
 import { metrics } from './k8s/nodes.js';
@@ -53,6 +54,7 @@ app.addHook('onRequest', async (req, reply) => {
 await app.register(fastifyWebsocket, { options: { maxPayload: 1024 * 1024 } });
 registerRealtime(app);
 registerRoutes(app);
+registerDownloads(app);
 
 const webDir = resolve(config.webDir);
 if (existsSync(webDir)) {

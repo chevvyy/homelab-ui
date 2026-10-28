@@ -27,6 +27,8 @@ export const config = {
 
   dataDir: env.DATA_DIR ?? './data',
   webDir: env.WEB_DIR ?? '../web/dist',
+  // Desktop/Android app installers, baked into the image by CI (apps.yml). Missing dir = no downloads page.
+  downloadsDir: env.DOWNLOADS_DIR ?? '../downloads',
 
   // Namespace the controller itself runs in (credential Secrets live here).
   selfNamespace: env.SELF_NAMESPACE ?? 'homelab-ui',

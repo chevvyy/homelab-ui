@@ -181,3 +181,20 @@ export LD_LIBRARY_PATH=/home/node/.local/chromelibs/root/usr/lib/x86_64-linux-gn
   include RS + event RVs, Cluster page banner if a watch is silent >15 min. Verified the controller matches kubectl after deploy.
   GitHub Actions had an incident during the release (runs showed "queued"), but image 0.1.6 exists and contains the fix (verified in pod).
 - Debug helper: $SCRATCH/ctl.sh /api/<path> = read-only GET to the running controller over :3443 with the user's PC tailnet identity.
+- 2026-10-28: Desktop (Windows/macOS) + Android apps added, by user request (overriding the original "no Tauri/iPhone"
+  scope note above). Design: each is a thin Tauri shell whose single window just loads `https://controller.howellsas.com`
+  (no bundled frontend, no IPC bridge exposed to that origin) — auth works exactly like the browser case, since it's
+  still the user's device signing in over Tailscale. iPhone instead got a PWA (manifest icons + apple-touch-icon +
+  minimal passthrough service worker in web/public/sw.js) since there's no Mac/Apple Developer account to sign a
+  native iOS build; "Add to Home Screen" in Safari was already confirmed working.
+  - src-tauri/: tauri.conf.json (window url = the remote URL), icons generated via `tauri icon` from web/public/icon.svg.
+  - New workflow .github/workflows/apps.yml, tags only (image.yml now drops `tags:` — it stays fast for every push to
+    main). Jobs: windows (nsis .exe) / macos (.dmg, unsigned, arm64 runner) / android (Tauri mobile APK, arm64 only) /
+    image (downloads the 3 artifacts into server/downloads, writes manifest.json, rebuilds+pushes the release image).
+  - server/src/downloads.ts serves GET /downloads (HTML list + install notes) and static files at /downloads/files/*;
+    config.downloadsDir defaults to ../downloads (sibling of server/ at runtime, matching the Dockerfile COPY).
+    server/downloads/.gitkeep keeps the dir present for image.yml's plain builds, which ship an empty downloads page.
+  - Android signing: same fallback as stock-app — throwaway key unless repo secrets ANDROID_KEYSTORE_B64 /
+    ANDROID_KEYSTORE_PASSWORD exist (my GitHub token lacks the Actions secrets permission, so the user must add these
+    themselves if they want APKs to upgrade in place instead of requiring an uninstall each release).
+  - Not yet run end-to-end: no local Rust toolchain here, so src-tauri/ is untested until apps.yml actually runs in CI.

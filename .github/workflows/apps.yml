@@ -1,0 +1,187 @@
+# Builds the desktop (Windows, macOS) and Android apps, then rebuilds the controller image with
+# them baked into /downloads. Runs only on version tags, since this is much slower than
+# image.yml's plain build. Installers are unsigned (no Apple/Microsoft cert), and the Android
+# APK is signed with a throwaway key unless ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD
+# secrets are set on the repo (the automation's GitHub token can't set Actions secrets itself).
+name: build-apps
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: cargo install tauri-cli --version "^2"
+      - name: Stamp version
+        run: sed -i "s/\"version\": \"0.1.0\"/\"version\": \"${{ needs.version.outputs.version }}\"/" src-tauri/tauri.conf.json
+      - working-directory: src-tauri
+        run: cargo tauri build --bundles nsis
+      - name: Collect installer
+        run: |
+          mkdir -p out
+          find src-tauri/target/release/bundle -name "*-setup.exe" -exec cp {} out/HomelabController-${{ needs.version.outputs.version }}-windows-x64-setup.exe \;
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*.exe
+          retention-days: 14
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: cargo install tauri-cli --version "^2"
+      - name: Stamp version
+        run: sed -i '' "s/\"version\": \"0.1.0\"/\"version\": \"${{ needs.version.outputs.version }}\"/" src-tauri/tauri.conf.json
+      - working-directory: src-tauri
+        run: cargo tauri build --bundles dmg
+      - name: Collect installer
+        run: |
+          mkdir -p out
+          find src-tauri/target/release/bundle -name "*.dmg" -exec cp {} out/HomelabController-${{ needs.version.outputs.version }}-macos-arm64.dmg \;
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: out/*.dmg
+          retention-days: 14
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install Android NDK
+        run: |
+          echo "y" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;27.0.12077973" >/dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: cargo install tauri-cli --version "^2"
+      - name: Stamp version
+        run: sed -i "s/\"version\": \"0.1.0\"/\"version\": \"${{ needs.version.outputs.version }}\"/" src-tauri/tauri.conf.json
+      - working-directory: src-tauri
+        run: |
+          cargo tauri android init
+          cargo tauri android build --apk --target aarch64
+      - name: Sign APK
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          UNSIGNED=$(find src-tauri/gen/android -name "*-unsigned.apk" | head -1)
+          if [ -z "$UNSIGNED" ]; then echo "::error::no unsigned APK found"; find src-tauri/gen/android -name "*.apk"; exit 1; fi
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks.p12"
+          else
+            echo "::warning::ANDROID_KEYSTORE_B64 secret is missing; APK signed with a temporary key (phones must uninstall a previous build before installing this one)"
+            KS_PASS=$(openssl rand -hex 16); export KS_PASS
+            openssl req -x509 -newkey rsa:2048 -nodes -keyout "$RUNNER_TEMP/k.pem" -out "$RUNNER_TEMP/c.pem" -days 3650 -subj "/CN=Homelab Controller (temporary)"
+            openssl pkcs12 -export -inkey "$RUNNER_TEMP/k.pem" -in "$RUNNER_TEMP/c.pem" -name homelab -out "$RUNNER_TEMP/ks.p12" -passout env:KS_PASS
+          fi
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p out
+          "$BT/zipalign" -p -f 4 "$UNSIGNED" "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/ks.p12" --ks-type PKCS12 --ks-pass env:KS_PASS \
+            --out "out/HomelabController-${{ needs.version.outputs.version }}-android-arm64.apk" "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" verify --print-certs "out/HomelabController-${{ needs.version.outputs.version }}-android-arm64.apk" | head -3
+          rm -f "$RUNNER_TEMP/ks.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/*.apk
+          retention-days: 14
+
+  image:
+    needs: [version, windows, macos, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: server/downloads
+          merge-multiple: true
+      - name: Downloads manifest
+        working-directory: server/downloads
+        run: |
+          rm -f .gitkeep
+          ls -la
+          node -e '
+            const fs = require("fs");
+            const dir = ".";
+            const files = fs.readdirSync(dir);
+            const pick = (sub) => files.find((f) => f.includes(sub));
+            const out = { version: process.env.VERSION, files: [] };
+            const win = pick("windows"); if (win) out.files.push({ label: "Windows (x64)", filename: win, note: "Unsigned — SmartScreen will warn once." });
+            const mac = pick("macos"); if (mac) out.files.push({ label: "macOS (Apple Silicon)", filename: mac, note: "Unsigned — Gatekeeper will warn once." });
+            const apk = pick("android"); if (apk) out.files.push({ label: "Android (arm64)", filename: apk });
+            fs.writeFileSync("manifest.json", JSON.stringify(out, null, 2));
+          '
+          cat manifest.json
+
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/homelab-ui
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

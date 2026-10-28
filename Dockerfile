@@ -37,6 +37,8 @@ COPY --from=build /src/server/dist server/dist
 COPY --from=build /src/server/package.json server/package.json
 COPY --from=build /src/web/dist web/dist
 COPY package.json ./
+# Native app installers (apps.yml downloads these into server/downloads before the image build).
+COPY server/downloads downloads
 USER 1000:1000
 EXPOSE 8081
 WORKDIR /app/server

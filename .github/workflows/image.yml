@@ -1,12 +1,12 @@
 # Builds the controller image and pushes it to GHCR (ghcr.io/<owner>/homelab-ui).
-#   push to main    -> :main and :sha-<short>
-#   push tag v1.2.3 -> :1.2.3 and :1.2
+#   push to main -> :main and :sha-<short>
+# Version tags (v1.2.3) are built by apps.yml instead, which also builds the desktop/Android
+# apps and bakes them into that release image's /downloads page.
 name: build-image
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
