@@ -38,7 +38,8 @@ jobs:
           workspaces: src-tauri
       - run: cargo install tauri-cli --version "^2"
       - name: Stamp version
-        run: sed -i "s/\"version\": \"0.1.0\"/\"version\": \"${{ needs.version.outputs.version }}\"/" src-tauri/tauri.conf.json
+        run: |
+          sed -i "s/\"version\": \"0.1.0\"/\"version\": \"${{ needs.version.outputs.version }}\"/" src-tauri/tauri.conf.json
       - working-directory: src-tauri
         run: cargo tauri build --bundles nsis
       - name: Collect installer
@@ -64,7 +65,8 @@ jobs:
           workspaces: src-tauri
       - run: cargo install tauri-cli --version "^2"
       - name: Stamp version
-        run: sed -i '' "s/\"version\": \"0.1.0\"/\"version\": \"${{ needs.version.outputs.version }}\"/" src-tauri/tauri.conf.json
+        run: |
+          sed -i '' "s/\"version\": \"0.1.0\"/\"version\": \"${{ needs.version.outputs.version }}\"/" src-tauri/tauri.conf.json
       - working-directory: src-tauri
         run: cargo tauri build --bundles dmg
       - name: Collect installer
@@ -100,7 +102,8 @@ jobs:
           workspaces: src-tauri
       - run: cargo install tauri-cli --version "^2"
       - name: Stamp version
-        run: sed -i "s/\"version\": \"0.1.0\"/\"version\": \"${{ needs.version.outputs.version }}\"/" src-tauri/tauri.conf.json
+        run: |
+          sed -i "s/\"version\": \"0.1.0\"/\"version\": \"${{ needs.version.outputs.version }}\"/" src-tauri/tauri.conf.json
       - working-directory: src-tauri
         run: |
           cargo tauri android init
