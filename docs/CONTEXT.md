@@ -197,4 +197,9 @@ export LD_LIBRARY_PATH=/home/node/.local/chromelibs/root/usr/lib/x86_64-linux-gn
   - Android signing: same fallback as stock-app — throwaway key unless repo secrets ANDROID_KEYSTORE_B64 /
     ANDROID_KEYSTORE_PASSWORD exist (my GitHub token lacks the Actions secrets permission, so the user must add these
     themselves if they want APKs to upgrade in place instead of requiring an uninstall each release).
-  - Not yet run end-to-end: no local Rust toolchain here, so src-tauri/ is untested until apps.yml actually runs in CI.
+  - Ran end-to-end on first real attempt after one YAML fix (apps.yml had an inline `run:` scalar with unescaped
+    colons from a sed pattern, parsed as a nested mapping key — fixed by block-scalaring it). v0.1.7 built clean:
+    windows 15m, macos 15m, android 11m, image 1m. Deployed (kubectl apply -k k8s/, no -n override — this app's
+    kustomization pins its own `homelab-ui` namespace). ANDROID_KEYSTORE_B64/_PASSWORD still not set by the user,
+    so the APK uses the CI throwaway-key fallback (warned in the Actions log) — each release needs an uninstall
+    first until those two repo secrets exist.
