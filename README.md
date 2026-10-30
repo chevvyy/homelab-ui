@@ -8,6 +8,25 @@ apps on k3s from a container image, a GitHub repo or pasted YAML. Reachable only
 
 Rancher still covers cluster administration; this covers day-to-day deploys and monitoring.
 
+## Apps
+
+The same site, in a native window — each one just opens `https://controller.howellsas.com`
+directly, so sign-in works exactly like the browser (your device's Tailscale identity). Get them
+from the controller's own **`/downloads`** page:
+
+| Platform | Install |
+| --- | --- |
+| iPhone / iPad | No app: Safari → Share → **Add to Home Screen** (PWA) |
+| Windows | `.exe` from `/downloads` — unsigned, so SmartScreen warns once (More info → Run anyway) |
+| macOS | `.dmg` from `/downloads` — unsigned, so Gatekeeper blocks the first launch (right-click → Open, or `xattr -d com.apple.quarantine`) |
+| Android | `.apk` from `/downloads` — enable "install unknown apps" for your browser/file manager |
+
+Desktop/Android are built from `src-tauri/` by `.github/workflows/apps.yml`, which runs only on a
+`vX.Y.Z` tag (it's much slower than `image.yml`) and bakes the installers into that release's
+image. The Android APK is signed with a throwaway CI key until repo secrets
+`ANDROID_KEYSTORE_B64` / `ANDROID_KEYSTORE_PASSWORD` exist — until then, each new release needs
+the old APK uninstalled first.
+
 ## What it does
 
 | Area | Features |
@@ -72,8 +91,10 @@ Proxmox, TrueNAS and GitHub credentials can also be set or rotated later on the 
 * **Backups**: `/backup/homelab-ui-YYYY-MM-DD.db` on the `homelab-ui-backup` PVC (NAS), 14 kept.
   To restore, scale to 0, copy one over `/data/db/homelab-ui.db`, then scale to 1. The DB only
   holds history and the audit log; apps live in the cluster.
-* **Release**: push a `vX.Y.Z` tag, Actions builds `ghcr.io/chevvyy/homelab-ui:X.Y.Z`; bump
-  `newTag` in `k8s/kustomization.yaml` and `kubectl apply -k k8s/`.
+* **Release**: push a `vX.Y.Z` tag — `image.yml` builds `ghcr.io/chevvyy/homelab-ui:X.Y.Z` and, in
+  parallel, `apps.yml` builds the desktop/Android apps and rebuilds that same tag with them baked
+  into `/downloads` (15–30 min; `image.yml` alone is ~1 min). Either way, bump `newTag` in
+  `k8s/kustomization.yaml` and `kubectl apply -k k8s/` once the image you want exists.
 
 ## Development
 

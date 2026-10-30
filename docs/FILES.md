@@ -7,9 +7,10 @@ For setup and day-to-day operations, see the [README](../README.md).
 homelab-ui/
 ├── server/      backend (Node + Fastify): talks to Kubernetes, Proxmox, TrueNAS, GitHub
 ├── web/         frontend (React): the website you see
+├── src-tauri/   native shell for the Windows/macOS/Android apps (loads the website directly)
 ├── k8s/         Kubernetes files that deploy the controller
 ├── docs/        notes, roadmap and this guide
-├── .github/     automatic image builds
+├── .github/     automatic image + app builds
 └── root files   build and repo config
 ```
 
@@ -30,7 +31,8 @@ homelab-ui/
 
 | File | What it is |
 |---|---|
-| `image.yml` | GitHub Actions build. On every push to `main` or a `vX.Y.Z` tag it type-checks the code, builds the image and pushes it to `ghcr.io/chevvyy/homelab-ui`. A tag like `v0.1.5` produces image tag `0.1.5`. |
+| `image.yml` | GitHub Actions build. On every push to `main` it type-checks the code, builds the image and pushes `ghcr.io/chevvyy/homelab-ui:main`/`:sha-...`. Fast (~1 min); doesn't touch the apps. |
+| `apps.yml` | Builds the Windows `.exe`, macOS `.dmg` and Android `.apk` from `src-tauri/`, then rebuilds the image with them baked into `server/downloads` (the `/downloads` page). Runs only on a `vX.Y.Z` tag push, since it's much slower (15–30 min: three native builds plus the image). The Android APK signs with a throwaway key unless repo secrets `ANDROID_KEYSTORE_B64`/`ANDROID_KEYSTORE_PASSWORD` exist. |
 
 ---
 
@@ -49,6 +51,8 @@ The brain. It keeps a live copy of the cluster, polls Proxmox, listens to TrueNA
 | `src/db.ts` | Small SQLite database: audit log and GitHub build history. Apps themselves live in the cluster, not here. |
 | `src/secrets.ts` | Reads and writes credentials stored as Kubernetes Secrets. Used by Settings to rotate tokens. |
 | `src/github.ts` | **Deploy from GitHub.** Pins a commit, detects manifests or a Dockerfile, builds Dockerfiles in GitHub Actions, then deploys. |
+| `src/downloads.ts` | Serves the `/downloads` page (app installers + install notes) and the files under `/downloads/files/`, reading `downloads/manifest.json`. Disables itself if that directory is missing (plain `image.yml` builds). |
+| `downloads/` | Where `apps.yml` (not `image.yml`) stages the built installers and `manifest.json` before the Docker build copies them into the image. Empty (just `.gitkeep`) in git. |
 
 ### `server/src/k8s/`: Kubernetes logic
 
@@ -82,8 +86,10 @@ The brain. It keeps a live copy of the cluster, polls Proxmox, listens to TrueNA
 | File | What it is |
 |---|---|
 | `package.json` / `tsconfig.json` / `vite.config.ts` | Frontend dependencies, TypeScript and the Vite build tool. In dev, Vite forwards `/api` to the server. |
-| `index.html` | The single HTML page the app loads into. |
-| `public/icon.svg`, `public/manifest.webmanifest` | App icon, and the file that lets you "Add to Home Screen" on your phone. |
+| `index.html` | The single HTML page the app loads into. Also carries the `apple-mobile-web-app-*` tags iOS needs for "Add to Home Screen" (it ignores the manifest for that). |
+| `public/icon.svg`, `public/icon-180/192/512.png` | App icon (SVG master + rendered PNGs for iOS/Android/desktop). |
+| `public/manifest.webmanifest` | Lets Android/desktop Chrome "install" the site as an app. |
+| `public/sw.js` | Minimal service worker (install/fetch no-ops) — exists only so Chrome treats the site as installable. Does no caching; this is a live dashboard. |
 | `src/main.tsx` | Starts React and wraps the app with routing, data fetching, toasts and confirm dialogs. |
 | `src/App.tsx` | **Layout:** sidebar, mobile menu, "Disconnected" banner, page routes, Ctrl+K shortcut. |
 | `src/live.ts` | Connects to the live WebSocket and shares its data with every page. Reconnects on its own. |
@@ -108,6 +114,22 @@ The brain. It keeps a live copy of the cluster, polls Proxmox, listens to TrueNA
 | `Settings.tsx` | Update or rotate the Proxmox, TrueNAS and GitHub credentials. |
 
 ---
+
+## `src-tauri/`: the Windows/macOS/Android apps
+
+Not a frontend rebuild — each app is a near-empty native shell whose one window loads
+`https://controller.howellsas.com` directly. No bundled UI code, no IPC bridge exposed to that
+page, so there's nothing here to keep in sync with `web/`.
+
+| File | What it is |
+|---|---|
+| `tauri.conf.json` | The whole app, really: window title/size and, importantly, `app.windows[0].url` — the remote URL it loads. Bump `version` here to change what ships (CI overwrites it per-tag anyway). |
+| `Cargo.toml` / `build.rs` | Rust crate manifest and the Tauri build hook. Only pure Tauri plumbing — no project-specific logic. |
+| `src/main.rs` / `src/lib.rs` | Boilerplate entry point; the only customization is the `tauri_plugin_log` setup for debug builds. |
+| `capabilities/default.json` | Tauri's permission file for the main window. Deliberately minimal (`core:default`) since the window just shows a webpage. |
+| `dist-placeholder/index.html` | Unused filler. Tauri's bundler wants a `frontendDist` folder to exist even though this app never loads local content. |
+| `icons/` | Full icon set generated once by `npx @tauri-apps/cli icon` from `web/public/icon.svg` — desktop (`.ico`/`.icns`/PNGs) and Android (`mipmap-*`). No iOS set (iPhone uses the PWA instead). |
+| `.gitignore` | Ignores `target/` (Rust build output) and `gen/` (the Android Studio project `cargo tauri android init` regenerates every CI run — not committed). |
 
 ## `k8s/`: deployment files
 
@@ -149,3 +171,5 @@ Apply everything (except bootstrap) with `kubectl apply -k k8s/`.
 | Add an API action | `server/src/routes.ts` + the logic in `server/src/k8s/` |
 | Give the controller a new permission | `k8s/bootstrap/bootstrap.yaml` (cluster owner re-applies) |
 | Release a new version | Commit, push tag `vX.Y.Z`, set `newTag` in `k8s/kustomization.yaml`, `kubectl apply -k k8s/` |
+| Change what the desktop/Android apps point at | `src-tauri/tauri.conf.json` → `app.windows[0].url` |
+| Make the Android APK upgrade in place instead of needing a reinstall | Add repo secrets `ANDROID_KEYSTORE_B64` / `ANDROID_KEYSTORE_PASSWORD` on GitHub (I can't set these myself) |
