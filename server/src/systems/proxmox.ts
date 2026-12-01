@@ -147,10 +147,10 @@ class Proxmox extends EventEmitter {
     return g;
   }
 
-  async power(vmid: number, action: 'start' | 'shutdown' | 'stop' | 'reboot') {
+  async power(vmid: number, action: 'start' | 'shutdown' | 'stop' | 'reboot', params: Record<string, string | number> = {}) {
     const g = this.findGuest(vmid);
     if (g.template) throw Object.assign(new Error('Templates cannot be started.'), { status: 422 });
-    const upid = await this.api<string>('POST', `/nodes/${g.node}/${g.type}/${vmid}/status/${action}`, {});
+    const upid = await this.api<string>('POST', `/nodes/${g.node}/${g.type}/${vmid}/status/${action}`, params);
     setTimeout(() => void this.poll(), 1500);
     return { upid };
   }

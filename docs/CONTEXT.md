@@ -203,3 +203,17 @@ export LD_LIBRARY_PATH=/home/node/.local/chromelibs/root/usr/lib/x86_64-linux-gn
     kustomization pins its own `homelab-ui` namespace). ANDROID_KEYSTORE_B64/_PASSWORD still not set by the user,
     so the APK uses the CI throwaway-key fallback (warned in the Actions log) — each release needs an uninstall
     first until those two repo secrets exist.
+- 2026-12-01: v0.1.8 GPU page (/gpu, nav + Ctrl+K). RTX 3060 on Proxmox node "home" is shared by LXC 202 `ollama` and 203
+  `forecast-trainer` (forecast-engine training worker); Dev chose EXCLUSIVE mode (12 GB can't hold both).
+  - server/src/systems/gpu.ts (class Gpu with injected deps; wired to the proxmox client in routes.ts). GET /api/gpu,
+    POST /api/gpu/:id/{on,off} (id = ollama|training). POST returns at once; the switch runs in the background and
+    GET shows `switching` (step) and `last` (result). Audited as gpu.on/gpu.off (request) + gpu.<action>.done (result).
+  - on: if the other is running → Proxmox shutdown {timeout:120, forceStop:0}, poll status/current every 3 s; not stopped
+    after 120 s → error, target NOT started, never escalates to stop. Then start target, poll until running (120 s).
+    One switch at a time (409). Missing LXC → 404 "does not exist on Proxmox yet"; card shows it gracefully.
+  - Ollama URL = http://<eth0 inet of the LXC from /nodes/<node>/lxc/<vmid>/interfaces>:11434 (cached 5 min), /api/ps with a
+    3 s timeout. Worker status = GPU_WORKER_STATUS_URL (raw.githubusercontent.com, forecast-engine branch `loop`), cached
+    60 s, fresh if `seen` < 15 min. No IPs in code/manifests. No NetworkPolicy in ns homelab-ui (egress open).
+  - Tests: `npm test -w server` (node:test + tsx, fake Proxmox; 10 cases incl. stop-timeout-doesn't-start, 409, missing 203).
+  - Read-only debug helper (recreated; $SCRATCH was unset): /tmp/ctl.sh /api/<path> = kubectl exec into the controller,
+    TLS to 127.0.0.1:3443 with a PROXY header carrying Dev's PC tailnet IP (whois → his identity).

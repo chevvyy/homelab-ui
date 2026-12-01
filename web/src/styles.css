@@ -291,3 +291,13 @@ textarea.quick { min-height: 40px; }
 .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.7s linear infinite; vertical-align: -2px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 details summary { cursor: pointer; }
+
+/* GPU page: on/off switch */
+.gpu-switch { display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; user-select: none; min-height: 36px; }
+.gpu-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.gpu-switch-track { width: 42px; height: 24px; border-radius: 12px; background: var(--bg-3); border: 1px solid var(--line); position: relative; transition: background 0.15s; }
+.gpu-switch-thumb { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--muted); transition: transform 0.15s, background 0.15s; }
+.gpu-switch.on .gpu-switch-track { background: color-mix(in srgb, var(--ok) 35%, var(--bg-3)); border-color: var(--ok); }
+.gpu-switch.on .gpu-switch-thumb { transform: translateX(18px); background: var(--ok); }
+.gpu-switch.disabled { opacity: 0.55; cursor: not-allowed; }
+.gpu-switch input:focus-visible + .gpu-switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }

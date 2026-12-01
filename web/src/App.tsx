@@ -8,6 +8,7 @@ import { Apps } from './pages/Apps';
 import { Cluster } from './pages/Cluster';
 import { Dashboard } from './pages/Dashboard';
 import { Deploy } from './pages/Deploy';
+import { Gpu } from './pages/Gpu';
 import { Proxmox } from './pages/Proxmox';
 import { Settings } from './pages/Settings';
 import { TrueNas } from './pages/TrueNas';
@@ -28,6 +29,7 @@ const NAV = [
   { to: '/deploy', label: 'Deploy', icon: '+' },
   { to: '/cluster', label: 'Cluster', icon: '⬡' },
   { to: '/proxmox', label: 'Proxmox', icon: '▣' },
+  { to: '/gpu', label: 'GPU', icon: '◈' },
   { to: '/truenas', label: 'TrueNAS', icon: '◫' },
   { to: '/activity', label: 'Activity', icon: '↻' },
   { to: '/settings', label: 'Settings', icon: '⚙' },
@@ -119,6 +121,7 @@ export function App() {
             <Route path="/deploy" element={<Deploy />} />
             <Route path="/cluster" element={<Cluster />} />
             <Route path="/proxmox" element={<Proxmox />} />
+            <Route path="/gpu" element={<Gpu />} />
             <Route path="/truenas" element={<TrueNas />} />
             <Route path="/activity" element={<Activity />} />
             <Route path="/settings" element={<Settings />} />

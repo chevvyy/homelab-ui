@@ -18,6 +18,7 @@ const PAGES = [
   ['Deploy an app', '/deploy'],
   ['Cluster nodes', '/cluster'],
   ['Proxmox', '/proxmox'],
+  ['GPU (Ollama / training switch)', '/gpu'],
   ['TrueNAS', '/truenas'],
   ['Activity', '/activity'],
   ['Settings', '/settings'],

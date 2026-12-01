@@ -25,6 +25,7 @@ import { metrics } from './k8s/nodes.js';
 import { checkImage } from './k8s/registry.js';
 import { apiErrorProblem, Problem } from './k8s/status.js';
 import { readSecret, writeSecret } from './secrets.js';
+import { Gpu, gpuOptions, type GpuId } from './systems/gpu.js';
 import { proxmox } from './systems/proxmox.js';
 import { truenas } from './systems/truenas.js';
 
@@ -56,6 +57,20 @@ function act<P>(action: string, target: (req: Req) => string, fn: (req: Req, bod
 }
 
 type P = { namespace: string; name: string };
+
+// GPU switch (Ollama vs training worker on the shared RTX 3060), backed by the Proxmox client.
+export const gpu = new Gpu(
+  {
+    state: () => proxmox.state,
+    api: (method, path, body) => proxmox.api(method, path, body),
+    power: (vmid, action, params) => proxmox.power(vmid, action, params),
+    fetch: (url, init) => fetch(url, init),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    now: () => Date.now(),
+    audit,
+  },
+  gpuOptions(),
+);
 
 export function registerRoutes(app: FastifyInstance) {
   app.get('/api/me', async (req) => ({ user: (req as Req).user, config: { appsNamespace: config.appsNamespace, publicDomain: config.publicDomain, internalDomain: config.internalDomain, storageClass: config.storageClass, dbStorageClass: config.dbStorageClass, githubOwner: config.githubOwner, links: config.links } }));
@@ -226,6 +241,14 @@ export function registerRoutes(app: FastifyInstance) {
     }
   });
   app.post('/api/proxmox/guests/:vmid/snapshots', act<{ name: string; description?: string }>('proxmox.snapshot', (r) => `proxmox/${(r.params as any).vmid}`, async (req, b) => proxmox.snapshot(Number((req.params as any).vmid), b.name, b.description)));
+
+  // ---- GPU (exclusive: turning one consumer on shuts the other down first) ----------------------
+  app.get('/api/gpu', async () => gpu.view());
+  for (const action of ['on', 'off'] as const) {
+    // Returns as soon as the switch starts; GET /api/gpu shows progress and the final result,
+    // which is also written to the audit log as gpu.<action>.done.
+    app.post(`/api/gpu/:id/${action}`, act<unknown>(`gpu.${action}`, (r) => `gpu/${(r.params as any).id}`, async (req) => gpu.begin((req.params as { id: GpuId }).id, action, req.user.login)));
+  }
 
   // ---- TrueNAS (view only) ----------------------------------------------------------------------
   app.get('/api/truenas', async () => truenas.state);

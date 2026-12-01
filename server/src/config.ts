@@ -62,6 +62,14 @@ export const config = {
   },
   githubOwner: env.GITHUB_OWNER ?? 'chevvyy',
   proxmoxPollMs: Number(env.PROXMOX_POLL_MS ?? 5000),
+
+  // GPU page: the two Proxmox LXCs that share the RTX 3060 (only one runs at a time), and the
+  // training worker's status file. Ollama's address is read from Proxmox at runtime.
+  gpu: {
+    ollamaVmid: Number(env.GPU_OLLAMA_VMID ?? 202),
+    trainerVmid: Number(env.GPU_TRAINER_VMID ?? 203),
+    workerStatusUrl: env.GPU_WORKER_STATUS_URL ?? 'https://raw.githubusercontent.com/chevvyy/forecast-engine/loop/loop/workers/server-3060.json',
+  },
 };
 
 export function isProtectedNamespace(ns: string): boolean {

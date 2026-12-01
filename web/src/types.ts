@@ -177,3 +177,34 @@ export interface DeployResult {
   warnings: string[];
   exposure?: { url?: string };
 }
+
+// ---- GPU (shared RTX 3060: Ollama vs training worker, one at a time) ----
+export type GpuId = 'ollama' | 'training';
+
+export interface GpuConsumer {
+  id: GpuId;
+  vmid: number;
+  name: string;
+  exists: boolean;
+  status: 'running' | 'stopped' | 'missing' | 'unknown';
+  node?: string;
+  uptime: number;
+  mem: number;
+  maxmem: number;
+  ollama?: { models: { name: string; size_vram: number }[]; vramUsed?: number; error?: string };
+  worker?: { worker?: string; device?: string; gpu?: string; vram_free_gb?: number; vram_total_gb?: number; last?: string; seen?: string };
+  workerError?: string;
+  seenAgeSec?: number;
+  fresh?: boolean;
+}
+
+export interface GpuState {
+  configured: boolean;
+  connected: boolean;
+  error?: string;
+  active: GpuId | 'none' | 'both' | 'unknown';
+  warning?: string;
+  switching?: { id: GpuId; action: 'on' | 'off'; step: string; startedAt: number; user: string };
+  last?: { id: GpuId; action: 'on' | 'off'; ok: boolean; message: string; at: number };
+  consumers: GpuConsumer[];
+}
