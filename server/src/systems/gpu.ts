@@ -25,14 +25,8 @@ export interface GpuAppDef {
 export const GPU_APPS: GpuAppDef[] = [
   { id: 'reminder', label: 'Reminder app', description: 'Team ReminderApp backend: how-to guides with web research.', defaultModel: 'qwen3:8b', fixedModel: true, wired: true },
   { id: 'forecast', label: 'Forecast chat', description: 'forecast.howellsas.com multi-model chat (local models).', defaultModel: 'qwen2.5:14b-instruct-q4_1', wired: true },
-  {
-    id: 'quiz',
-    label: 'Quiz helper',
-    description: 'quiz-assistant (Proxmox LXC 201).',
-    defaultModel: 'qwen3:8b',
-    wired: false,
-    wiredHint: 'The quiz helper runs on the Proxmox LXC and cannot reach the in-cluster gate yet (it needs a LAN path to gpu-gate). Until then it can’t use this GPU.',
-  },
+  // Reaches the gate over quiz-ai.lan.howellsas.com (Traefik route in chevvyy/reminder-app k8s/gpu-gate).
+  { id: 'quiz', label: 'Quiz helper', description: 'quiz-assistant (Proxmox LXC 201): sends a picture to the vision model via quiz-ai.lan.howellsas.com.', defaultModel: 'qwen2.5vl:7b', wired: true },
 ];
 
 type FetchInit = { method?: string; body?: string; headers?: Record<string, string>; signal: AbortSignal };

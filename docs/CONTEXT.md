@@ -233,3 +233,6 @@ export LD_LIBRARY_PATH=/home/node/.local/chromelibs/root/usr/lib/x86_64-linux-gn
     ps/tags/load/unload; forecast-chat's direct Ollama access was removed (gate only).
   - Local test: fake Ollama + the real gate script + `AUTH_MODE=dev` server (UI on 127.0.0.1:3000); headless screenshots.
 
+- 2026-12-08: v0.2.1: quiz helper connected (wired: true, default model qwen2.5vl:7b). It reaches gpu-gate as "quiz" via
+  the internal Traefik route quiz-ai.lan.howellsas.com (LXC pins the host to a Traefik LB IP in /etc/hosts; only model
+  and read-only Ollama paths are routed). Deployed as the main-branch sha tag.

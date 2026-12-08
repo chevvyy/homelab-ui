@@ -42,7 +42,7 @@ function setup(opts: { installed?: string[]; loaded?: string[]; gateDown?: boole
     now: () => 1_000_000,
     audit: (_u, action, _t, ok, detail) => audits.push({ action, ok, detail }),
   };
-  const options: GpuOptions = { ollamaUrl: 'http://ollama:11434', gateUrl: 'http://gate:8081', nodeName: 'home', vramBytes: 12 * GB, apps: GPU_APPS, loadTimeoutMs: 1000, reconcileMs: 60_000 };
+  const options: GpuOptions = { ollamaUrl: 'http://ollama:11434', gateUrl: 'http://gate:8081', nodeName: 'home', vramBytes: 12 * GB, apps: [...GPU_APPS, { id: 'lab', label: 'Lab box', description: '', defaultModel: 'qwen3:8b', wired: false, wiredHint: 'not on the network yet' }], loadTimeoutMs: 1000, reconcileMs: 60_000 };
   const gpu = new Gpu(deps, options);
   return { gpu, calls, audits, settings, gate: () => gateOwner, loaded: () => loaded };
 }
@@ -108,7 +108,7 @@ test('shared clears the owner and unloads nothing', async () => {
 test('refuses unknown apps, unwired apps and concurrent switches', async () => {
   const t = setup();
   assert.throws(() => t.gpu.begin('nope', 'dev'), (e: unknown) => e instanceof GpuError && e.status === 404);
-  assert.throws(() => t.gpu.begin('quiz', 'dev'), /can't reach the GPU yet/);
+  assert.throws(() => t.gpu.begin('lab', 'dev'), /can't reach the GPU yet/);
   t.gpu.begin('reminder', 'dev');
   assert.throws(() => t.gpu.begin('forecast', 'dev'), (e: unknown) => e instanceof GpuError && e.status === 409);
   await t.gpu.settle();
@@ -139,7 +139,8 @@ test('view: apps, loaded model attribution, embedding models hidden', async () =
   assert.deepEqual(v.apps.map((a) => [a.id, a.owner, !!a.loaded, a.installed]), [
     ['reminder', false, true, true],
     ['forecast', true, false, true],
-    ['quiz', false, false, true], // not wired: never shown as loaded
+    ['quiz', false, false, false], // qwen2.5vl:7b is not in the fake Ollama
+    ['lab', false, false, true], // not wired: never shown as loaded although qwen3:8b is
   ]);
   assert.equal(v.loaded[0].app, 'forecast'); // while someone owns the GPU, whatever is loaded is theirs
   assert.ok(!v.installed.some((m) => m.name.includes('embed')));
