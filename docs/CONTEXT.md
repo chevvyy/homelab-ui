@@ -217,7 +217,7 @@ export LD_LIBRARY_PATH=/home/node/.local/chromelibs/root/usr/lib/x86_64-linux-gn
   - Tests: `npm test -w server` (node:test + tsx, fake Proxmox; 10 cases incl. stop-timeout-doesn't-start, 409, missing 203).
   - Read-only debug helper (recreated; $SCRATCH was unset): /tmp/ctl.sh /api/<path> = kubectl exec into the controller,
     TLS to 127.0.0.1:3443 with a PROXY header carrying Dev's PC tailnet IP (whois → his identity).
-- 2026-12-08: v0.2.0 GPU page rewritten. The GPU moved: the Proxmox host joined k3s as node `home` (gpu=nvidia, taint) and
+- 2026-12-08: v0.2.0 GPU page rewritten (deployed as image tag sha-11cf5da: the v0.2.0 apps build waited on a macOS runner). The GPU moved: the Proxmox host joined k3s as node `home` (gpu=nvidia, taint) and
   Ollama runs in ns reminder-app; LXC 202 is retired and LXC 203 never existed, so the LXC on/off switch (v0.1.8, never
   deployed: its apps build was cancelled) is gone. Dev asked for a switch between the reminder app, forecast chat and the
   quiz helper.
