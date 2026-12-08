@@ -1,7 +1,7 @@
 // REST API. Live state arrives over the WebSocket; these routes serve detail views and actions.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { config } from './config.js';
-import { audit, recentAudit } from './db.js';
+import { audit, getSetting, recentAudit, setSetting } from './db.js';
 import { deployFromGitHub, getBuild, GitHubError, inspect, listBuilds } from './github.js';
 import {
   ActionError,
@@ -25,7 +25,7 @@ import { metrics } from './k8s/nodes.js';
 import { checkImage } from './k8s/registry.js';
 import { apiErrorProblem, Problem } from './k8s/status.js';
 import { readSecret, writeSecret } from './secrets.js';
-import { Gpu, gpuOptions, type GpuId } from './systems/gpu.js';
+import { Gpu, gpuOptions } from './systems/gpu.js';
 import { proxmox } from './systems/proxmox.js';
 import { truenas } from './systems/truenas.js';
 
@@ -58,14 +58,19 @@ function act<P>(action: string, target: (req: Req) => string, fn: (req: Req, bod
 
 type P = { namespace: string; name: string };
 
-// GPU switch (Ollama vs training worker on the shared RTX 3060), backed by the Proxmox client.
+// GPU switch: which app (reminder, forecast chat, quiz helper) may use the GPU node's Ollama,
+// enforced by gpu-gate in ns reminder-app.
 export const gpu = new Gpu(
   {
-    state: () => proxmox.state,
-    api: (method, path, body) => proxmox.api(method, path, body),
-    power: (vmid, action, params) => proxmox.power(vmid, action, params),
     fetch: (url, init) => fetch(url, init),
-    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    getSetting,
+    setSetting,
+    node: () => {
+      const n = cache.list('nodes').find((x) => x.metadata.name === config.gpu.node);
+      if (!n) return undefined;
+      const conds: any[] = n.status?.conditions ?? [];
+      return { name: n.metadata.name, ready: conds.some((c) => c.type === 'Ready' && c.status === 'True'), gpus: Number(n.status?.allocatable?.['nvidia.com/gpu'] ?? 0) };
+    },
     now: () => Date.now(),
     audit,
   },
@@ -242,13 +247,12 @@ export function registerRoutes(app: FastifyInstance) {
   });
   app.post('/api/proxmox/guests/:vmid/snapshots', act<{ name: string; description?: string }>('proxmox.snapshot', (r) => `proxmox/${(r.params as any).vmid}`, async (req, b) => proxmox.snapshot(Number((req.params as any).vmid), b.name, b.description)));
 
-  // ---- GPU (exclusive: turning one consumer on shuts the other down first) ----------------------
+  // ---- GPU (one owner at a time via gpu-gate, or shared) ----------------------------------------
   app.get('/api/gpu', async () => gpu.view());
-  for (const action of ['on', 'off'] as const) {
-    // Returns as soon as the switch starts; GET /api/gpu shows progress and the final result,
-    // which is also written to the audit log as gpu.<action>.done.
-    app.post(`/api/gpu/:id/${action}`, act<unknown>(`gpu.${action}`, (r) => `gpu/${(r.params as any).id}`, async (req) => gpu.begin((req.params as { id: GpuId }).id, action, req.user.login)));
-  }
+  // Returns as soon as the switch starts; GET /api/gpu shows progress and the final result,
+  // which is also written to the audit log as gpu.switch.done. to = app id or null (shared).
+  app.post('/api/gpu/switch', act<{ to?: string | null }>('gpu.switch', (r) => `gpu/${(r.body as any)?.to ?? 'shared'}`, async (req, b) => gpu.begin(b.to ?? null, req.user.login)));
+  app.put('/api/gpu/apps/:id/model', act<{ model: string }>('gpu.model', (r) => `gpu/${(r.params as any).id}`, async (req, b) => gpu.setModel((req.params as { id: string }).id, String(b.model ?? ''), req.user.login, await gpu.installedModels())));
 
   // ---- TrueNAS (view only) ----------------------------------------------------------------------
   app.get('/api/truenas', async () => truenas.state);

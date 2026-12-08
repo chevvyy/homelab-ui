@@ -29,6 +29,10 @@ db.exec(`
     state TEXT NOT NULL,
     data TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
 `);
 
 const insertAudit = db.prepare('INSERT INTO audit (at, user, action, target, ok, detail) VALUES (?, ?, ?, ?, ?, ?)');
@@ -78,4 +82,15 @@ export function failInterruptedBuilds(): number {
     db.prepare("UPDATE builds SET state = 'failed', data = ? WHERE id = ?").run(JSON.stringify(data), r.id);
   }
   return rows.length;
+}
+
+// Small key/value settings (GPU owner and per-app models).
+export function getSetting(key: string): string | undefined {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
+  return row?.value;
+}
+
+export function setSetting(key: string, value: string | null) {
+  if (value === null) db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+  else db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
 }

@@ -13,7 +13,7 @@ import { registerDownloads } from './downloads.js';
 import { cache } from './k8s/cache.js';
 import { startLanCertSync } from './k8s/lantls.js';
 import { metrics } from './k8s/nodes.js';
-import { registerRoutes } from './routes.js';
+import { gpu, registerRoutes } from './routes.js';
 import { proxmox } from './systems/proxmox.js';
 import { truenas } from './systems/truenas.js';
 import { registerRealtime } from './ws.js';
@@ -75,6 +75,7 @@ cache.start();
 metrics.start();
 startLanCertSync();
 void proxmox.start();
+gpu.start();
 void truenas.start();
 
 // UI listeners: loopback only in production (the Tailscale sidecar is the only client).

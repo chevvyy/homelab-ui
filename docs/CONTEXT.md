@@ -217,3 +217,19 @@ export LD_LIBRARY_PATH=/home/node/.local/chromelibs/root/usr/lib/x86_64-linux-gn
   - Tests: `npm test -w server` (node:test + tsx, fake Proxmox; 10 cases incl. stop-timeout-doesn't-start, 409, missing 203).
   - Read-only debug helper (recreated; $SCRATCH was unset): /tmp/ctl.sh /api/<path> = kubectl exec into the controller,
     TLS to 127.0.0.1:3443 with a PROXY header carrying Dev's PC tailnet IP (whois → his identity).
+- 2026-12-08: v0.2.0 GPU page rewritten. The GPU moved: the Proxmox host joined k3s as node `home` (gpu=nvidia, taint) and
+  Ollama runs in ns reminder-app; LXC 202 is retired and LXC 203 never existed, so the LXC on/off switch (v0.1.8, never
+  deployed: its apps build was cancelled) is gone. Dev asked for a switch between the reminder app, forecast chat and the
+  quiz helper.
+  - gpu-gate (chevvyy/reminder-app k8s/gpu-gate; node image + ConfigMap script): Ollama proxy, apps call
+    gpu-gate:11434/<app>/...; while an owner is set only the owner's chat/generate/embed calls pass (others 503 with a
+    plain message). Admin port 8081 (GET/PUT /state) is NetworkPolicy-limited to the controller pods. In-memory state.
+  - Controller: POST /api/gpu/switch {to: app|null}, PUT /api/gpu/apps/:id/model {model}, GET /api/gpu. Switch order:
+    check model installed → gate owner → unload others (keep_alive 0) → load owner model (keep_alive -1, 180 s) → verify
+    /api/ps. Settings table keys gpu.owner, gpu.model.<id>. Reconcile every 30 s. Reminder's model is fixed (AI_MODEL in
+    its own config, shown only). Quiz helper is `wired: false` (LXC 201 can't reach the ClusterIP gate): its button is
+    disabled and the server refuses it.
+  - Network: reminder-app NetworkPolicy ollama allows homelab-ui pods (app.kubernetes.io/name=homelab-ui) on 11434 for
+    ps/tags/load/unload; forecast-chat's direct Ollama access was removed (gate only).
+  - Local test: fake Ollama + the real gate script + `AUTH_MODE=dev` server (UI on 127.0.0.1:3000); headless screenshots.
+

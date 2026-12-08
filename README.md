@@ -37,7 +37,7 @@ the old APK uninstalled first.
 | Access | Per app: **Off**, **Internal** (`<app>.lan.howellsas.com`, Tailscale only), **Public** (`<app>.howellsas.com` via the Cloudflare tunnel), custom hostnames with collision checks |
 | Links | Link app A to B: A gets `B_URL`, `B_HOST`, `B_PORT` and restarts; deleting B warns about A |
 | Proxmox | Nodes, VMs and LXCs live; start, shut down, reboot, force stop; snapshots |
-| GPU | On/off switch for the two LXCs sharing the RTX 3060 (Ollama 202, training worker 203). Exclusive: turning one on cleanly shuts the other down first (never force-stops); shows Ollama's loaded models/VRAM and the worker's status file |
+| GPU | Who gets the RTX 3060 on the k3s node `home`: the reminder app, forecast chat or the quiz helper (or Shared). Enforced by gpu-gate (ns reminder-app) in front of Ollama: only the owner may load models. The switch unloads other models and loads + pins the owner's; shows VRAM, loaded models, per-app model, last request and blocked calls |
 | TrueNAS | Pools, datasets, live alerts (view only) |
 | Native UIs | Buttons to Rancher, Proxmox and TrueNAS at `https://{rancher,proxmox,truenas}.lan.howellsas.com` (Tailscale only) |
 | Other | Dashboard, Ctrl+K palette (`restart <app>`), phone layout, audit log, nightly SQLite backup to the NAS |

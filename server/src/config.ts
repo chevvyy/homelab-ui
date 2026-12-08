@@ -63,12 +63,14 @@ export const config = {
   githubOwner: env.GITHUB_OWNER ?? 'chevvyy',
   proxmoxPollMs: Number(env.PROXMOX_POLL_MS ?? 5000),
 
-  // GPU page: the two Proxmox LXCs that share the RTX 3060 (only one runs at a time), and the
-  // training worker's status file. Ollama's address is read from Proxmox at runtime.
+  // GPU page: the RTX 3060 sits in the k3s node `home`; Ollama (ns reminder-app) runs on it and
+  // gpu-gate in front of it decides which app may load models. The controller reads Ollama
+  // directly and sets the gate's owner on its admin port (both NetworkPolicy-limited to us).
   gpu: {
-    ollamaVmid: Number(env.GPU_OLLAMA_VMID ?? 202),
-    trainerVmid: Number(env.GPU_TRAINER_VMID ?? 203),
-    workerStatusUrl: env.GPU_WORKER_STATUS_URL ?? 'https://raw.githubusercontent.com/chevvyy/forecast-engine/loop/loop/workers/server-3060.json',
+    node: env.GPU_NODE ?? 'home',
+    vramBytes: Number(env.GPU_VRAM_MB ?? 12288) * 1024 * 1024,
+    ollamaUrl: env.GPU_OLLAMA_URL ?? 'http://ollama.reminder-app.svc.cluster.local:11434',
+    gateUrl: env.GPU_GATE_URL ?? 'http://gpu-gate.reminder-app.svc.cluster.local:8081',
   },
 };
 

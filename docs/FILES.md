@@ -78,13 +78,13 @@ The brain. It keeps a live copy of the cluster, polls Proxmox, listens to TrueNA
 |---|---|
 | `proxmox.ts` | Proxmox connection: polls every 5 s for nodes, VMs, LXCs and storage; start, stop, reboot and snapshots. |
 | `truenas.ts` | TrueNAS connection (view only): pools, datasets and live alerts over its WebSocket API. |
-| `gpu.ts` | **GPU switch** for the RTX 3060 shared by LXC 202 (Ollama) and 203 (training worker): only one runs at a time. `on` cleanly shuts the other down (120 s limit, never a hard stop), then starts the target; one switch at a time (409 otherwise). Reads Ollama's `/api/ps` (address from the LXC's eth0 via Proxmox) and the worker's status JSON on GitHub. Settings: `GPU_OLLAMA_VMID`, `GPU_TRAINER_VMID`, `GPU_WORKER_STATUS_URL`. |
+| `gpu.ts` | **GPU switch**: which app may use the GPU node's Ollama. Sets the owner on gpu-gate (admin port, `GPU_GATE_URL`), unloads other models and loads + pins the owner's via Ollama (`GPU_OLLAMA_URL`); `null` owner = shared. Owner and per-app models in the SQLite `settings` table; a 30 s reconcile re-pushes the owner after a gate restart. Apps are `GPU_APPS` (quiz helper `wired: false` until it can reach the gate). |
 
 ### `server/test/`
 
 | File | What it is |
 |---|---|
-| `gpu.test.ts` | Unit tests for the GPU switch against a fake Proxmox (`npm test -w server`). Never touches a real host. |
+| `gpu.test.ts` | Unit tests for the GPU switch against a fake Ollama + gate (`npm test -w server`). Never touches the cluster. |
 
 ---
 
@@ -116,7 +116,7 @@ The brain. It keeps a live copy of the cluster, polls Proxmox, listens to TrueNA
 | `Deploy.tsx` | Deploy from an image, a GitHub repo or YAML. Paste anything and it detects which. |
 | `Cluster.tsx` | Nodes with CPU, RAM and pods, plus all namespaces. Links to Rancher. |
 | `Proxmox.tsx` | Proxmox nodes, storage, VMs and LXCs; power, snapshots and console buttons. |
-| `Gpu.tsx` | GPU page: one card per GPU consumer (Ollama, training worker) with an on/off switch, VRAM in use, worker last job/seen age, and live switch progress. |
+| `Gpu.tsx` | GPU page: "Who gets the GPU" picker (Shared / one per app), VRAM meter and loaded models, one card per app (model picker, on-GPU state, last request, blocked calls) and live switch progress. |
 | `TrueNas.tsx` | TrueNAS pools, datasets and alerts. |
 | `Activity.tsx` | GitHub deploy history and the log of every action taken. |
 | `Settings.tsx` | Update or rotate the Proxmox, TrueNAS and GitHub credentials. |

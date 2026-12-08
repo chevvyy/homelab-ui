@@ -18,7 +18,7 @@ const PAGES = [
   ['Deploy an app', '/deploy'],
   ['Cluster nodes', '/cluster'],
   ['Proxmox', '/proxmox'],
-  ['GPU (Ollama / training switch)', '/gpu'],
+  ['GPU (give it to reminder / forecast / quiz)', '/gpu'],
   ['TrueNAS', '/truenas'],
   ['Activity', '/activity'],
   ['Settings', '/settings'],
