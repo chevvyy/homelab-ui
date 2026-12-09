@@ -236,3 +236,16 @@ export LD_LIBRARY_PATH=/home/node/.local/chromelibs/root/usr/lib/x86_64-linux-gn
 - 2026-12-08: v0.2.1: quiz helper connected (wired: true, default model qwen2.5vl:7b). It reaches gpu-gate as "quiz" via
   the internal Traefik route quiz-ai.lan.howellsas.com (LXC pins the host to a Traefik LB IP in /etc/hosts; only model
   and read-only Ollama paths are routed). Deployed as the main-branch sha tag.
+
+- 2026-12-09: GPU page, Forecast = its own engine (not Ollama). forecast-chat 1.1.0 is a stock predictor; its model is
+  the best forecast-engine champion, fixed (Dev: one model, picked for him, nobody switches it). The engine
+  (Deployment forecast-engine, ns claude-sandbox) runs on node `home` in one of two time-sliced GPU slots (homelab-ops
+  platform/gpu/nvidia.yaml, replicas 2) and holds VRAM only while switched on: GET/POST
+  http://forecast-engine.claude-sandbox.svc:8000/gpu, POST needs header x-engine-token (Secret forecast-engine-admin,
+  same value in ns homelab-ui and claude-sandbox, env FORECAST_ENGINE_TOKEN). One active model on the card:
+  - give to Forecast: engine reachable? → gate owner forecast → unload every Ollama model → engine on → verify.
+  - give to an Ollama app or Shared: engine off (failure reported, not fatal), then the usual Ollama steps.
+  - reconcile (30 s) also pushes engine on/off to match the owner (engine forgets on restart).
+  - setModel refuses Forecast; the card shows the champion run id "(best champion, fixed)" and GPU/CPU.
+  - Ingress to the engine from homelab-ui pods: NetworkPolicy forecast-engine-allow-from-controller (forecast-chat repo).
+  - Tests: 5 new cases in server/test/gpu.test.ts (fake engine); the Ollama cases now use quiz as the example app.

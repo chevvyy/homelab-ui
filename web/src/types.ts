@@ -191,6 +191,10 @@ export interface GpuApp {
   loaded?: { size: number; sizeVram: number; expiresAt?: string };
   owner: boolean;
   stats?: { requests: number; gpuCalls: number; blocked: number; lastSeen: string | null; lastBlocked: string | null };
+  // Forecast: its own engine with one fixed model (not Ollama)
+  engine?: boolean;
+  device?: 'gpu' | 'cpu';
+  engineError?: string;
 }
 
 export interface GpuState {
@@ -206,5 +210,6 @@ export interface GpuState {
   apps: GpuApp[];
   ollamaError?: string;
   gateError?: string;
+  engineError?: string;
   warnings: string[];
 }

@@ -46,6 +46,9 @@ spec:
             # Comma-separated Tailscale logins allowed in; empty = any user-owned device on the tailnet.
             - {name: ALLOWED_LOGINS, value: ""}
             - {name: TZ, value: America/Chicago}
+            # GPU page: switches Forecast's engine (ns claude-sandbox) on/off the GPU. Same Secret there.
+            - name: FORECAST_ENGINE_TOKEN
+              valueFrom: {secretKeyRef: {name: forecast-engine-admin, key: token}}
           ports:
             - {name: health, containerPort: 8081}
           readinessProbe:

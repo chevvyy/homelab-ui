@@ -71,6 +71,10 @@ export const config = {
     vramBytes: Number(env.GPU_VRAM_MB ?? 12288) * 1024 * 1024,
     ollamaUrl: env.GPU_OLLAMA_URL ?? 'http://ollama.reminder-app.svc.cluster.local:11434',
     gateUrl: env.GPU_GATE_URL ?? 'http://gpu-gate.reminder-app.svc.cluster.local:8081',
+    // Forecast's own engine (chevvyy/forecast-chat k8s/engine.yaml); the token is the Secret
+    // forecast-engine-admin, which also exists in ns claude-sandbox.
+    engineUrl: env.FORECAST_ENGINE_URL ?? 'http://forecast-engine.claude-sandbox.svc.cluster.local:8000',
+    engineToken: env.FORECAST_ENGINE_TOKEN ?? '',
   },
 };
 

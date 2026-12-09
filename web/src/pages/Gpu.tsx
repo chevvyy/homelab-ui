@@ -21,9 +21,15 @@ export function Gpu() {
       confirm: to ? 'Give it the GPU' : 'Share',
       body: to ? (
         <>
-          <p>
-            Loads <b>{target?.model}</b> and keeps it on the GPU. Any other loaded model is unloaded first.
-          </p>
+          {target?.engine ? (
+            <p>
+              Unloads every Ollama model, then starts <b>{target.model}</b> (the one Forecast model) on the GPU. It is then the only model on the card.
+            </p>
+          ) : (
+            <p>
+              Loads <b>{target?.model}</b> and keeps it on the GPU. Any other loaded model is unloaded first{s.apps.some((a) => a.engine && a.loaded) ? ', and Forecast goes back to CPU' : ''}.
+            </p>
+          )}
           <p className="muted">{others.join(' and ')} will get a “GPU is assigned” error for AI features until you switch back or pick Shared.</p>
         </>
       ) : (
@@ -49,11 +55,14 @@ export function Gpu() {
         </h1>
         <div className="btn-row">{q.dataUpdatedAt > 0 && <span className="muted small">updated {fmtAgo(q.dataUpdatedAt)} ago</span>}</div>
       </div>
-      <p className="muted">One Ollama runs on the GPU and fits one model at a time. Pick which app gets it; the others are blocked from loading models until you switch back or choose Shared.</p>
+      <p className="muted">
+        One model is active on the card at a time. Ollama serves the reminder app and the quiz helper; Forecast runs its own fixed model (the best forecast-engine champion), on CPU until it gets the GPU. Pick which app gets it; the others are blocked until you switch back or choose Shared.
+      </p>
       {q.isLoading && <Empty>Loading…</Empty>}
       {q.error && <ErrorBox error={q.error} />}
       {s?.gateError && <div className="banner banner-bad">{s.gateError}. Switching is unavailable.</div>}
       {s?.ollamaError && <div className="banner banner-bad">{s.ollamaError}</div>}
+      {s?.engineError && <div className="banner banner-warn">⚠ {s.engineError}</div>}
       {s?.warnings.map((w) => (
         <div key={w} className="banner banner-warn">⚠ {w}</div>
       ))}
@@ -95,7 +104,7 @@ export function Gpu() {
             </div>
             <p className="muted small" style={{ marginTop: '0.6rem' }}>
               {s.owner ? `${label(s.owner)} has the GPU${s.ownerSince ? ` since ${fmtAgo(s.ownerSince)} ago` : ''}.` : 'Shared: first come, first served.'}
-              {' '}Node {s.node.name}: <Dot tone={s.node.ready ? 'ok' : 'bad'} /> {s.node.ready ? 'Ready' : 'not Ready'} · {s.node.gpus} GPU
+              {' '}Node {s.node.name}: <Dot tone={s.node.ready ? 'ok' : 'bad'} /> {s.node.ready ? 'Ready' : 'not Ready'} · 1 GPU{s.node.gpus > 1 ? ` (${s.node.gpus} time-sliced slots)` : ''}
             </p>
             <div className="small" style={{ marginTop: '0.6rem' }}>
               VRAM in use: <b>{fmtBytes(s.vramUsed)}</b> of {fmtBytes(s.vramBytes)}
@@ -146,7 +155,11 @@ function AppCard({ a, s, busy, onModel }: { a: GpuApp; s: GpuState; busy: boolea
       {!a.wired && a.wiredHint && <p className="small">{a.wiredHint}</p>}
       <div className="history-row small">
         <span>Model</span>
-        {a.fixedModel ? (
+        {a.engine ? (
+          <span title="Picked for Forecast: the forecast-engine champion with the best score over seeds. Not changeable.">
+            {a.model} <span className="muted">(best champion, fixed)</span>
+          </span>
+        ) : a.fixedModel ? (
           <span title="Set in the app's own config (AI_MODEL)">
             {a.model} <span className="muted">(app config)</span>
           </span>
@@ -164,9 +177,17 @@ function AppCard({ a, s, busy, onModel }: { a: GpuApp; s: GpuState; busy: boolea
       <ul className="list small">
         <li className="history-row">
           <span>On the GPU now</span>
-          <span>{a.loaded ? <><Dot tone="ok" /> loaded ({fmtBytes(a.loaded.sizeVram)})</> : <span className="muted">no</span>}</span>
+          <span>
+            {a.loaded ? <><Dot tone="ok" /> loaded ({fmtBytes(a.loaded.sizeVram)})</> : <span className="muted">{a.engine ? 'no (forecasting on CPU)' : 'no'}</span>}
+          </span>
         </li>
-        {a.wired && (
+        {a.engine && a.engineError && (
+          <li className="history-row">
+            <span>Last GPU error</span>
+            <span className="muted">{a.engineError}</span>
+          </li>
+        )}
+        {a.wired && !a.engine && (
           <>
             <li className="history-row">
               <span>Last request</span>
