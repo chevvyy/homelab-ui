@@ -11,4 +11,4 @@ resources:
   - native-uis.yaml
 images:
   - name: ghcr.io/chevvyy/homelab-ui
-    newTag: "sha-4f983c8"
+    newTag: "sha-d288d01"

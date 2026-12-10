@@ -80,6 +80,7 @@ The brain. It keeps a live copy of the cluster, polls Proxmox, listens to TrueNA
 |---|---|
 | `spec.ts` | The object contract as code (homelab-ops `platform/minecraft/CONTRACT.md`): renders a new server's PVC/Deployment/Service, works out status (stopped/starting/running/crashed), builds the patch for version/memory/Java changes, parses RCON output (`list`, TPS, game rules). Pure, unit-tested. |
 | `service.ts` | **Everything the page does**: list, create, start/stop/restart, delete, console commands, players, server.properties, world, mods/plugins, file browser, backups/restore Jobs, tunnels, and the 20 s monitor (players, TPS, 24 h history). |
+| `modpack.ts` | Drag-and-drop modpacks: works out what an uploaded .zip/.mrpack is (server pack, Modrinth pack, CurseForge app export) and which Minecraft/loader version it needs; the small Python helpers that read and unpack it inside the server's volume. |
 | `rcon.ts` | Minecraft RCON client (port 25575). Password from the server's Secret, never logged. |
 | `properties.ts` | Edits server.properties keeping comments/order; hides `rcon.password` from the browser. |
 | `versions.ts` | Real version lists: Mojang, Paper, Fabric, Quilt, Forge, NeoForge, Modrinth and CurseForge (with Dev's key). |
@@ -132,6 +133,7 @@ The brain. It keeps a live copy of the cluster, polls Proxmox, listens to TrueNA
 | `Cluster.tsx` | Nodes with CPU, RAM and pods, plus all namespaces. Links to Rancher. |
 | `Proxmox.tsx` | Proxmox nodes, storage, VMs and LXCs; power, snapshots and console buttons. |
 | `Minecraft.tsx` | Minecraft servers: list (status, players, CPU/RAM, tunnel address, start/stop/restart) and the **New server** wizard (vanilla/loaders with real version lists, Modrinth/CurseForge modpacks, Java/memory/storage, game settings, optional tunnel). |
+| `ModpackUpload.tsx` | The drop zone: resumable chunked upload with progress, then one confirm screen (detected version/loader, Java, memory) that creates the server or replaces an existing server's pack. |
 | `MinecraftServer.tsx` | One server, in tabs: overview (+ change version/memory, delete), live console with commands, players, server.properties, performance charts, world + game rules, mods/plugins, /data file browser/editor, backups/restore, tunnel, events & history. |
 | `Gpu.tsx` | GPU page: "Who gets the GPU" picker (Shared / one per app), VRAM meter and loaded models, one card per app (model picker, on-GPU state, last request, blocked calls) and live switch progress. |
 | `TrueNas.tsx` | TrueNAS pools, datasets and alerts. |

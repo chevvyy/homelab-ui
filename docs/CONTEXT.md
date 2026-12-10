@@ -294,3 +294,27 @@ export LD_LIBRARY_PATH=/home/node/.local/chromelibs/root/usr/lib/x86_64-linux-gn
   - NOT verified live: playit tunnels (needs Secret minecraft/playit-agent key secretKey from the main session; the
     playit Deployment did not exist yet), CurseForge (needs Dev's key), Modrinth pack install (wizard + API calls tested,
     no pack server created).
+
+- 2026-12-10 (evening): drag-and-drop modpacks, deployed as sha-d288d01. Dev: "Don't want an API just a super easy drag
+  and drop for mod packs I download" -> no CurseForge key will exist; the CurseForge-API wizard tab is hidden (server
+  code dormant). Wizard opens on "Upload a modpack"; existing servers get "Replace / update modpack" (Overview, stopped).
+  - Path: controller.howellsas.com = tailnet IP 100.65.27.122 -> tailscale TCPForward -> controller TLS. No Traefik or
+    Cloudflare, so no 100 MB proxy cap; chunks are still used for progress/resume (8 MB, route bodyLimit 16 MB).
+  - Flow: drop -> POST /api/minecraft/uploads/:id/start (new id: draft PVC labelled homelab.io/mc-draft=true, size
+    max(30Gi, 3x archive + 20Gi), + helper pod mc-<id>-files) -> PUT .../chunk?file&offset (exec `cat >>` into
+    /data/.modpacks/<file>; offset mismatch -> {ok:false, received} so the browser resumes; 5 retries then "Resume") ->
+    POST .../inspect (python3 zipfile in the pod lists jars + reads modrinth.index.json/manifest.json/variables.txt;
+    detectPack in minecraft/modpack.ts decides) -> confirm screen -> POST /api/minecraft {upload, modpack{source:upload}}
+    -> background install (unpack server packs with UNPACK_PY, helper pod deleted, draft label cleared, start).
+    Cancel = DELETE .../uploads/:id (removes the helper and ONLY a draft PVC).
+  - Detection: .mrpack -> TYPE=MODRINTH, MODRINTH_MODPACK=/data/.modpacks/<file> (itzg installs it, mods from Modrinth's
+    CDN). Server pack -> loader + exact version from variables.txt, neoforge-/forge- installer jar names, libraries/
+    paths, manifest.json; TYPE=<loader> pinned, or CUSTOM (CUSTOM_SERVER=/data/fabric-server-launch.jar) when only the
+    launcher is known. CurseForge client export (manifest.json, no mods/) -> plain explanation to download the Server
+    Pack. Memory suggestion by mod count (4/6/8/10G), Java from Mojang.
+  - Replace: replace-mode unpack removes the pack's top-level folders (never world*, .modpacks, logs) and keeps
+    server.properties/ops/whitelist/bans; for .mrpack it clears /data/mods and lets itzg reinstall. Spec patch as usual.
+  - Verified live: CurseForge export refused + draft removed; 36 MB real Fabric 1.21.11 server pack (16 mods) uploaded
+    in 6 s via the UI, detected (variables.txt), created, Ready in 35 s with all mods loaded; Replace with a .mrpack
+    (itzg "Processing modpack files"), then deleted with world. Deployed route: chunk + inspect + cancel via the pod.
+  - Node home gets reinstalled 2026-12-10 ~19:00 (Ubuntu 26.04, ~1.8 TB local-path after); all servers stay pinned to home.
