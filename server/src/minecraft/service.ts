@@ -11,6 +11,7 @@ import {
   type CreateInput,
   propertiesFromEnv,
   GAMERULES_CAMEL,
+  GAMERULES_SNAKE_EXTRA,
   ID_RE,
   imageFor,
   LABEL_ROLE,
@@ -761,7 +762,7 @@ export class Minecraft {
 
   private async gamerules(id: string) {
     const probe = parseGamerule(await this.rcon(id, 'gamerule keepInventory', 5000));
-    const rules = probe !== undefined ? GAMERULES_CAMEL : GAMERULES_CAMEL.map(snakeCase);
+    const rules = probe !== undefined ? GAMERULES_CAMEL : [...new Set([...GAMERULES_CAMEL.map(snakeCase), ...GAMERULES_SNAKE_EXTRA])];
     const out: { name: string; value: string }[] = [];
     for (let i = 0; i < rules.length; i += 8) {
       const batch = rules.slice(i, i + 8);
