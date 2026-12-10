@@ -19,6 +19,8 @@ const PAGES = [
   ['Cluster nodes', '/cluster'],
   ['Proxmox', '/proxmox'],
   ['GPU (give it to reminder / forecast / quiz)', '/gpu'],
+  ['Minecraft servers', '/minecraft'],
+  ['New Minecraft server', '/minecraft?new=1'],
   ['TrueNAS', '/truenas'],
   ['Activity', '/activity'],
   ['Settings', '/settings'],

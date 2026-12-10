@@ -76,6 +76,15 @@ export const config = {
     engineUrl: env.FORECAST_ENGINE_URL ?? 'http://forecast-engine.claude-sandbox.svc.cluster.local:8000',
     engineToken: env.FORECAST_ENGINE_TOKEN ?? '',
   },
+
+  // Minecraft page (homelab-ops platform/minecraft/CONTRACT.md).
+  minecraft: {
+    namespace: env.MC_NAMESPACE ?? 'minecraft',
+    node: env.MC_NODE ?? 'home',
+    backupImage: env.MC_BACKUP_IMAGE ?? 'ghcr.io/chevvyy/pvc-backup:0.1.3',
+    // Local development only: e.g. "127.0.0.1" when port-forwarding RCON; {id} is replaced.
+    rconHost: env.MC_RCON_HOST ?? '',
+  },
 };
 
 export function isProtectedNamespace(ns: string): boolean {

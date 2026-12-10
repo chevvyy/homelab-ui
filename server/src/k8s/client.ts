@@ -56,6 +56,13 @@ async function requestOptions(method: string, path: string, headers: Record<stri
   return opts;
 }
 
+// URL + TLS/auth options for a WebSocket to the API server (pods/exec).
+export async function wsOptions(path: string): Promise<{ url: string; options: { ca?: any; cert?: any; key?: any; headers: Record<string, string>; rejectUnauthorized?: boolean } }> {
+  const opts = await requestOptions('GET', path, {});
+  const url = `${base.protocol === 'https:' ? 'wss' : 'ws'}://${base.host}${opts.path}`;
+  return { url, options: { ca: opts.ca, cert: opts.cert, key: opts.key, headers: (opts.headers ?? {}) as Record<string, string>, rejectUnauthorized: opts.rejectUnauthorized } };
+}
+
 export interface RequestInit {
   body?: unknown;
   contentType?: string;

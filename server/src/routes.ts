@@ -26,6 +26,7 @@ import { checkImage } from './k8s/registry.js';
 import { apiErrorProblem, Problem } from './k8s/status.js';
 import { readSecret, writeSecret } from './secrets.js';
 import { Gpu, gpuOptions } from './systems/gpu.js';
+import { registerMinecraftRoutes } from './minecraft/routes.js';
 import { proxmox } from './systems/proxmox.js';
 import { truenas } from './systems/truenas.js';
 
@@ -294,6 +295,9 @@ export function registerRoutes(app: FastifyInstance) {
   }));
 
   app.get('/api/audit', async () => recentAudit(undefined, 200));
+
+  // ---- Minecraft (ns minecraft, homelab-ops platform/minecraft/CONTRACT.md) ---------------------
+  registerMinecraftRoutes(app, errorProblem);
 }
 
 function appId(req: FastifyRequest): string {

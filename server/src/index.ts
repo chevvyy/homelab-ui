@@ -14,6 +14,7 @@ import { cache } from './k8s/cache.js';
 import { startLanCertSync } from './k8s/lantls.js';
 import { metrics } from './k8s/nodes.js';
 import { gpu, registerRoutes } from './routes.js';
+import { minecraft } from './minecraft/routes.js';
 import { proxmox } from './systems/proxmox.js';
 import { truenas } from './systems/truenas.js';
 import { registerRealtime } from './ws.js';
@@ -76,6 +77,8 @@ metrics.start();
 startLanCertSync();
 void proxmox.start();
 gpu.start();
+// Minecraft monitor (players/TPS/history); waits for the cache so its first tick sees the servers.
+setTimeout(() => minecraft.start(), 15_000).unref();
 void truenas.start();
 
 // UI listeners: loopback only in production (the Tailscale sidecar is the only client).
