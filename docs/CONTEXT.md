@@ -285,3 +285,12 @@ export LD_LIBRARY_PATH=/home/node/.local/chromelibs/root/usr/lib/x86_64-linux-gn
     HEALTH_PORT=8381 DATA_DIR=/tmp/hlui-data WEB_DIR=../web/dist npx tsx src/index.ts (from server/), screenshots with
     ~/tools/pw/mc-shot.mjs (source ~/tools/pw/env.sh; CHROME=~/.cache/ms-playwright/chromium-1243/*/chrome
     LD_LIBRARY_PATH=$LD). RCON from the claude pod is blocked by the NetPol (expected); test console live in the pod.
+  - DEPLOYED 2026-12-10 as image sha-4f983c8 (main). Live-verified with a throwaway Paper 1.21.11 server (test-mc, 1G,
+    since deleted with its world and its archive): create (SSA, seeded server.properties), start/stop/restart, status,
+    RCON say/tps/list/seed, players, properties edit + rcon.password hidden/locked, files list/read + /data guard, world
+    size/seed/53 game rules + set, backup (save-off/flush/job/save-on, 170 MB in 17 s), list, stopped-server file helper,
+    restore (same seed + edits back), spec edit (1G->2G patch), delete. Bug found live: exec upgrade got 406 because the
+    API request helper adds "Accept: application/json" -> wsOptions drops it.
+  - NOT verified live: playit tunnels (needs Secret minecraft/playit-agent key secretKey from the main session; the
+    playit Deployment did not exist yet), CurseForge (needs Dev's key), Modrinth pack install (wizard + API calls tested,
+    no pack server created).
