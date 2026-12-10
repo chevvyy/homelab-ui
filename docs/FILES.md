@@ -72,6 +72,20 @@ The brain. It keeps a live copy of the cluster, polls Proxmox, listens to TrueNA
 | `nodes.ts` | Node summaries plus live CPU and memory from metrics-server. |
 | `labels.ts` | The labels and annotations the controller stamps on everything it creates (`homelab.io/app`, …). |
 
+| `exec.ts` | Runs a command inside a pod (Kubernetes exec over WebSocket, with stdin). Used by the Minecraft page for files and settings. |
+
+### `server/src/minecraft/`: Minecraft page backend
+
+| File | What it is |
+|---|---|
+| `spec.ts` | The object contract as code (homelab-ops `platform/minecraft/CONTRACT.md`): renders a new server's PVC/Deployment/Service, works out status (stopped/starting/running/crashed), builds the patch for version/memory/Java changes, parses RCON output (`list`, TPS, game rules). Pure, unit-tested. |
+| `service.ts` | **Everything the page does**: list, create, start/stop/restart, delete, console commands, players, server.properties, world, mods/plugins, file browser, backups/restore Jobs, tunnels, and the 20 s monitor (players, TPS, 24 h history). |
+| `rcon.ts` | Minecraft RCON client (port 25575). Password from the server's Secret, never logged. |
+| `properties.ts` | Edits server.properties keeping comments/order; hides `rcon.password` from the browser. |
+| `versions.ts` | Real version lists: Mojang, Paper, Fabric, Quilt, Forge, NeoForge, Modrinth and CurseForge (with Dev's key). |
+| `playit.ts` | playit.gg tunnels with the agent key (Secret `minecraft/playit-agent`): list, create, retarget, delete. |
+| `routes.ts` | `/api/minecraft/*` endpoints, wired to the real cluster. |
+
 ### `server/src/systems/`
 
 | File | What it is |
@@ -85,6 +99,7 @@ The brain. It keeps a live copy of the cluster, polls Proxmox, listens to TrueNA
 | File | What it is |
 |---|---|
 | `gpu.test.ts` | Unit tests for the GPU switch against a fake Ollama + gate (`npm test -w server`). Never touches the cluster. |
+| `minecraft.test.ts` | Unit tests for the Minecraft page against fake Kubernetes/exec/RCON/playit (render, status, create, quota, console, settings redaction, backups, tunnels, delete). |
 
 ---
 
@@ -116,6 +131,8 @@ The brain. It keeps a live copy of the cluster, polls Proxmox, listens to TrueNA
 | `Deploy.tsx` | Deploy from an image, a GitHub repo or YAML. Paste anything and it detects which. |
 | `Cluster.tsx` | Nodes with CPU, RAM and pods, plus all namespaces. Links to Rancher. |
 | `Proxmox.tsx` | Proxmox nodes, storage, VMs and LXCs; power, snapshots and console buttons. |
+| `Minecraft.tsx` | Minecraft servers: list (status, players, CPU/RAM, tunnel address, start/stop/restart) and the **New server** wizard (vanilla/loaders with real version lists, Modrinth/CurseForge modpacks, Java/memory/storage, game settings, optional tunnel). |
+| `MinecraftServer.tsx` | One server, in tabs: overview (+ change version/memory, delete), live console with commands, players, server.properties, performance charts, world + game rules, mods/plugins, /data file browser/editor, backups/restore, tunnel, events & history. |
 | `Gpu.tsx` | GPU page: "Who gets the GPU" picker (Shared / one per app), VRAM meter and loaded models, one card per app (model picker, on-GPU state, last request, blocked calls) and live switch progress. |
 | `TrueNas.tsx` | TrueNAS pools, datasets and alerts. |
 | `Activity.tsx` | GitHub deploy history and the log of every action taken. |
@@ -153,6 +170,8 @@ Apply everything (except bootstrap) with `kubectl apply -k k8s/`.
 | `certificates.yaml` | Let's Encrypt setup (via Cloudflare DNS) and the two certificates: `controller.howellsas.com` and `*.lan.howellsas.com`. |
 | `native-uis.yaml` | Routes for `proxmox.lan`, `truenas.lan` and `rancher.lan`, giving the native UIs over Tailscale with trusted HTTPS. |
 | `storage.yaml` | Disks: app database (node disk), nightly backups (NAS), and the LAN gateway's Tailscale state. |
+
+**Minecraft access** (Role + NetworkPolicy in ns minecraft) lives in homelab-ops `platform/minecraft/controller-access.yaml`, because kustomize here pins every object to ns homelab-ui.
 
 **Created by hand, never in the repo:** the Secrets `proxmox`, `truenas`, `github`, `tailscale-auth`, `cloudflare-dns` and `ghcr`.
 

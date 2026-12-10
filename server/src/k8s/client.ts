@@ -60,7 +60,10 @@ async function requestOptions(method: string, path: string, headers: Record<stri
 export async function wsOptions(path: string): Promise<{ url: string; options: { ca?: any; cert?: any; key?: any; headers: Record<string, string>; rejectUnauthorized?: boolean } }> {
   const opts = await requestOptions('GET', path, {});
   const url = `${base.protocol === 'https:' ? 'wss' : 'ws'}://${base.host}${opts.path}`;
-  return { url, options: { ca: opts.ca, cert: opts.cert, key: opts.key, headers: (opts.headers ?? {}) as Record<string, string>, rejectUnauthorized: opts.rejectUnauthorized } };
+  // No Accept header: the exec upgrade answers 406 to "Accept: application/json".
+  const headers = { ...((opts.headers ?? {}) as Record<string, string>) };
+  delete headers.Accept;
+  return { url, options: { ca: opts.ca, cert: opts.cert, key: opts.key, headers, rejectUnauthorized: opts.rejectUnauthorized } };
 }
 
 export interface RequestInit {

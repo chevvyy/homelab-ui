@@ -249,3 +249,39 @@ export LD_LIBRARY_PATH=/home/node/.local/chromelibs/root/usr/lib/x86_64-linux-gn
   - setModel refuses Forecast; the card shows the champion run id "(best champion, fixed)" and GPU/CPU.
   - Ingress to the engine from homelab-ui pods: NetworkPolicy forecast-engine-allow-from-controller (forecast-chat repo).
   - Tests: 5 new cases in server/test/gpu.test.ts (fake engine); the Ollama cases now use quiz as the example app.
+
+- 2026-12-10: Minecraft page (/minecraft, nav + Ctrl+K "Minecraft servers" / "New Minecraft server"). Dev asked for create
+  (vanilla + modded), tunnels for players outside the LAN, and a management page that shows "literally everything".
+  Object shape = homelab-ops platform/minecraft/CONTRACT.md (binding; the main session migrated mc-vanilla, mc-atm11,
+  mc-prominence, mc-atm10sky by hand into it). My section at its end documents what the controller adds.
+  - server/src/minecraft/: spec.ts (pure: contract render, status, env patch, RCON output parsers), service.ts (class
+    Minecraft, all deps injected), rcon.ts (Source RCON client), properties.ts (server.properties edit + rcon.password
+    redaction), versions.ts (Mojang manifest, PaperMC Fill v3, Fabric/Quilt meta, Forge/NeoForge maven, Modrinth,
+    CurseForge), playit.ts (agent-key client), routes.ts (/api/minecraft/*). k8s/exec.ts = pods/exec over WebSocket
+    (v5.channel.k8s.io, stdin close via channel 255; used for files, server.properties, players json, world du).
+  - Status: replicas + pod phase + container started/ready (+ RS ReplicaFailure, e.g. quota). Start refuses with a clear
+    message if requests/limits.memory would exceed the ns ResourceQuota (24Gi requests / 40Gi limits).
+  - Console = existing /api/ws/logs (container mc) + POST command via RCON to mc-<id>.minecraft.svc:25575 with the
+    Secret password (server-side only). Monitor (20 s): players (`list`), TPS every 60 s (Paper `tps`, NeoForge/Forge
+    `neoforge|forge tps`, others `tick query`; first working command remembered), state transitions -> audit
+    `mc.state`, 24 h in-memory history (1/min) for the Performance charts.
+  - Edits to existing Deployments are strategic-merge patches of spec-derived env/image/memory only (never SSA over the
+    main session's objects). Creates use SSA (field manager homelab-ui). New servers: OVERRIDE_SERVER_PROPERTIES=false
+    (wizard settings seed the file on first start, then Settings tab edits the file); limits.cpu 8 is required (the
+    LimitRange would inject 500m < request). SKIP_SERVER_PROPERTIES=true (migrated) also counts as "file wins".
+  - Stopped servers: files/settings/players tabs offer "Open file access" = Pod mc-<id>-files (same image, sleep 3600,
+    mounts the PVC); deleted on start.
+  - Backups: save-off + save-all flush -> Job pvc-backup (SRC=/src, DEST=/backup/mc-<id>, KEEP 10) on node home ->
+    save-on (always; pending save-on kept in settings key mc.saveoff.<id>, retried at startup). Backup PVC
+    `minecraft-backup` (nfs-bulk 50Gi) created on first use. List = short Job that `find`s the folder (logs parsed).
+    Restore (stopped only) = Job that wipes the PVC and runs restore.sh.
+  - Tunnels: playit API with the agent key from Secret minecraft/playit-agent (key secretKey). rundata lists tunnels;
+    create works only for self-managed agents, otherwise the UI shows dashboard steps and links the tunnel by
+    ClusterIP afterwards. Players can't reach a ClusterIP, so the tunnel address is THE join address (LAN too).
+  - RBAC/NetPol: homelab-ops platform/minecraft/controller-access.yaml (Role homelab-ui-minecraft, NetworkPolicy
+    allow-from-controller), applied by me. Secrets can't be name-restricted for create, so the Role allows secrets in
+    ns minecraft; code only touches mc-*-rcon / playit-agent / curseforge-api.
+  - Tests: server/test/minecraft.test.ts (fake k8s/exec/RCON/playit; 20 cases). Local UI: AUTH_MODE=dev UI_PORT=3300
+    HEALTH_PORT=8381 DATA_DIR=/tmp/hlui-data WEB_DIR=../web/dist npx tsx src/index.ts (from server/), screenshots with
+    ~/tools/pw/mc-shot.mjs (source ~/tools/pw/env.sh; CHROME=~/.cache/ms-playwright/chromium-1243/*/chrome
+    LD_LIBRARY_PATH=$LD). RCON from the claude pod is blocked by the NetPol (expected); test console live in the pod.
