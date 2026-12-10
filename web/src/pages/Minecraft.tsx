@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { get, post } from '../api';
+import { ModpackUpload } from './ModpackUpload';
 import { Card, CopyText, Dot, Empty, ErrorBox, fmtBytes, Modal, Spinner, useAction, useToast } from '../ui';
 
 export type McState = 'stopped' | 'starting' | 'running' | 'crashed' | 'stopping' | 'unknown';
@@ -119,7 +120,7 @@ export function Minecraft() {
           <span>
             · Tunnels (playit.gg): <Dot tone={d.playit.configured && !d.playit.error ? 'ok' : 'warn'} /> {d.playit.configured ? (d.playit.error ? d.playit.error : `${d.playit.tunnels} tunnel${d.playit.tunnels === 1 ? '' : 's'}`) : 'agent key not available yet'}
           </span>
-          <span>· CurseForge: {d.curseforge ? 'API key set' : 'no API key (Modrinth packs only)'}</span>
+          <span>· Modpacks: drop the downloaded server pack or .mrpack in “New server”</span>
         </div>
       )}
       {q.isLoading && <Empty>Loading…</Empty>}
@@ -238,7 +239,7 @@ interface PackVersion {
 }
 
 function CreateWizard({ curseforge, playit, existing, onClose, onCreated }: { curseforge: boolean; playit: McList['playit']; existing: string[]; onClose: () => void; onCreated: (id: string) => void }) {
-  const [kind, setKind] = useState<'vanilla' | 'modrinth' | 'curseforge'>('vanilla');
+  const [kind, setKind] = useState<'upload' | 'vanilla' | 'modrinth' | 'curseforge'>('upload');
   const [type, setType] = useState('PAPER');
   const [snapshots, setSnapshots] = useState(false);
   const [version, setVersion] = useState('');
@@ -339,7 +340,7 @@ function CreateWizard({ curseforge, playit, existing, onClose, onCreated }: { cu
       title="New Minecraft server"
       onClose={onClose}
       footer={
-        <>
+        kind === 'upload' ? undefined : <>
           <button className="btn" onClick={onClose}>
             Cancel
           </button>
@@ -349,12 +350,31 @@ function CreateWizard({ curseforge, playit, existing, onClose, onCreated }: { cu
         </>
       }
     >
+      {kind === 'upload' ? (
+        <>
+          <div className="segmented" role="radiogroup" style={{ marginBottom: '0.8rem' }}>
+            {(
+              [
+                ['upload', 'Upload a modpack'],
+                ['vanilla', 'Vanilla / loader'],
+                ['modrinth', 'Search Modrinth'],
+              ] as const
+            ).map(([k, l]) => (
+              <button key={k} type="button" role="radio" aria-checked={kind === k} className={`segment ${kind === k ? 'active' : ''}`} onClick={() => setKind(k)}>
+                {l}
+              </button>
+            ))}
+          </div>
+          <ModpackUpload mode="create" existing={existing} tunnelAvailable={playit.configured && !playit.error} onDone={onCreated} />
+        </>
+      ) : (<>
       <div className="segmented" role="radiogroup" style={{ marginBottom: '0.8rem' }}>
+        {/* CurseForge-by-API is dormant (Dev: no API key, uploads instead); the code path stays. */}
         {(
           [
+            ['upload', 'Upload a modpack'],
             ['vanilla', 'Vanilla / loader'],
-            ['modrinth', 'Modpack: Modrinth'],
-            ['curseforge', 'Modpack: CurseForge'],
+            ['modrinth', 'Search Modrinth'],
           ] as const
         ).map(([k, l]) => (
           <button key={k} type="button" role="radio" aria-checked={kind === k} className={`segment ${kind === k ? 'active' : ''}`} onClick={() => (setKind(k), setPack(null), setPackVersion(null))}>
@@ -510,7 +530,6 @@ function CreateWizard({ curseforge, playit, existing, onClose, onCreated }: { cu
             <option value="local-path">Node disk on home (local-path, fastest)</option>
             <option value="nfs-bulk">NAS (nfs-bulk, roomy, a bit slower)</option>
           </select>
-          {storage === 'local-path' && <span className="small warn-text">Node home's root disk is tight (about 38 GB free on 2026-12-10, until its planned reinstall). Use the NAS for big modpack worlds.</span>}
         </label>
         <label className="field">
           <span>World size (GiB)</span>
@@ -586,6 +605,7 @@ function CreateWizard({ curseforge, playit, existing, onClose, onCreated }: { cu
       <p className="muted small">
         Creates PVC <code>mc-{id || '<id>'}-data</code>, Secret <code>mc-{id || '<id>'}-rcon</code> (random RCON password, never shown), Deployment and Service <code>mc-{id || '<id>'}</code> in ns minecraft on node home. First start downloads the server{kind !== 'vanilla' ? ' and every mod in the pack (can take 10-30 minutes)' : ''}.
       </p>
+      </>)}
     </Modal>
   );
 }

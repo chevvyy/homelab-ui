@@ -325,3 +325,9 @@ code.big { font-size: 1.05rem; }
 .kv-row { display: grid; grid-template-columns: minmax(7.5rem, max-content) 1fr; gap: 0.8rem; align-items: baseline; }
 .kv-row > span:last-child { text-align: right; overflow-wrap: anywhere; }
 .check input { width: auto; flex: none; }
+.dropzone { border: 2px dashed var(--line); border-radius: 12px; padding: 2rem 1rem; text-align: center; cursor: pointer; display: flex; flex-direction: column; gap: 0.35rem; align-items: center; background: var(--bg-3); }
+.dropzone:hover, .dropzone.drag { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg-3)); }
+.dropzone-big { font-size: 2rem; line-height: 1; color: var(--accent); }
+.upload-box { border: 1px solid var(--line); border-radius: 10px; padding: 0.8rem; }
+.progress { height: 10px; border-radius: 999px; background: var(--bg-3); overflow: hidden; margin: 0.5rem 0 0.3rem; }
+.progress > div { height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.3s; }

@@ -4,8 +4,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { del, get, post, put } from '../api';
-import { Card, CopyText, Empty, ErrorBox, fmtAgo, fmtBytes, Meter, Spinner, Tabs, useAction, useConfirm } from '../ui';
+import { Card, CopyText, Empty, ErrorBox, fmtAgo, fmtBytes, Meter, Modal, Spinner, Tabs, useAction, useConfirm } from '../ui';
 import { type McServer, PowerButtons, StateBadge, typeLabel } from './Minecraft';
+import { ModpackUpload } from './ModpackUpload';
 
 type Detail = McServer & {
   pods: { name: string; phase: string; node: string; ip: string; started: string }[];
@@ -152,8 +153,30 @@ function Overview({ s, refresh }: { s: Detail; refresh: () => void }) {
           </ul>
         </details>
       </Card>
+      <ReplacePack s={s} refresh={refresh} />
       <DangerZone s={s} />
     </div>
+  );
+}
+
+function ReplacePack({ s, refresh }: { s: Detail; refresh: () => void }) {
+  const [open, setOpen] = useState(false);
+  const stopped = s.status.state === 'stopped';
+  return (
+    <Card title="Modpack">
+      <p className="small muted">
+        {s.spec.modpack ? `Current: ${s.spec.modpack.title ?? s.spec.modpack.ref}${s.spec.modpack.source === 'upload' ? ' (uploaded)' : ''}.` : 'No modpack recorded for this server.'} Drop a newer server pack or .mrpack to update it; the world is kept.
+      </p>
+      <button className="btn" disabled={!stopped || !!s.busy} title={stopped ? '' : 'Stop the server first'} onClick={() => setOpen(true)}>
+        Replace / update modpack…
+      </button>
+      {!stopped && <p className="small muted">Stop the server first.</p>}
+      {open && (
+        <Modal title={`Replace the modpack of ${s.spec.displayName}`} onClose={() => setOpen(false)}>
+          <ModpackUpload mode="replace" serverId={s.id} existing={[]} onCancel={() => setOpen(false)} onDone={() => (setOpen(false), refresh())} />
+        </Modal>
+      )}
+    </Card>
   );
 }
 

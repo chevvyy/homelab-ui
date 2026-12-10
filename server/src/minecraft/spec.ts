@@ -25,6 +25,7 @@ export interface McSpec {
 export const ANN_SPEC = 'homelab.io/mc-spec';
 export const LABEL_SERVER = 'homelab.io/mc-server';
 export const LABEL_ROLE = 'homelab.io/mc-role';
+export const RESERVED_IDS = ['tunnels', 'versions', 'loaders', 'java', 'modrinth', 'curseforge', 'uploads'];
 export const ID_RE = /^[a-z0-9]([a-z0-9-]{0,18}[a-z0-9])?$/;
 
 export function names(id: string) {
@@ -85,6 +86,9 @@ export interface CreateInput {
   settings?: Record<string, string | number | boolean>;
   start?: boolean;
   storageClass?: string;
+  customServer?: string;
+  // From the drag-and-drop flow: the archive already sits in /data/.modpacks on the draft volume.
+  upload?: { file: string; prefix: string; kind: 'mrpack' | 'serverpack' };
 }
 
 // Wizard settings -> itzg env names. Only these are accepted from the UI.
@@ -117,8 +121,10 @@ export const SPEC_ENV_KEYS = ['TYPE', 'VERSION', 'MEMORY', ...Object.values(LOAD
 
 export function validateCreate(input: CreateInput): McSpec {
   const id = String(input.id ?? '').trim();
+  if (RESERVED_IDS.includes(id)) throw new SpecError(`"${id}" is reserved; pick another id.`);
   if (!ID_RE.test(id)) throw new SpecError('Server id: 1-20 lowercase letters, digits or dashes, starting and ending with a letter or digit.');
-  if (!MC_TYPES.includes(input.type) || input.type === 'CUSTOM') throw new SpecError(`Unsupported server type "${input.type}".`);
+  const uploaded = input.modpack?.source === 'upload';
+  if (!MC_TYPES.includes(input.type) || (input.type === 'CUSTOM' && !(uploaded && input.customServer))) throw new SpecError(`Unsupported server type "${input.type}".`);
   const java = Number(input.java) as JavaVersion;
   if (!JAVA_VERSIONS.includes(java)) throw new SpecError('Java must be 17, 21 or 25.');
   heapBytes(input.memory);
@@ -126,7 +132,16 @@ export function validateCreate(input: CreateInput): McSpec {
   if (Number(memoryResources(input.memory).limit.replace('Gi', '')) > 16) throw new SpecError('Heap above 12G does not fit the namespace limit (16Gi per container, limit = heap x 1.3).');
   const spec: McSpec = { displayName: (input.displayName ?? '').trim() || id, type: input.type, version: (input.version ?? '').trim() || 'LATEST', memory: input.memory.trim().toUpperCase(), java };
   if (LOADER_ENV[input.type] && input.loaderVersion) spec.loaderVersion = input.loaderVersion.trim();
-  if (input.type === 'MODRINTH' || input.type === 'AUTO_CURSEFORGE') {
+  if (input.type === 'CUSTOM') {
+    if (!/^\/data\/[\w./-]+\.jar$/.test(input.customServer ?? '')) throw new SpecError('The launcher jar must be a .jar under /data.');
+    spec.customServer = input.customServer;
+  }
+  if (uploaded) {
+    const mp = input.modpack!;
+    if (!/^\/data\/\.modpacks\/[\w.-]+\.(zip|mrpack)$/i.test(mp.ref)) throw new SpecError('Bad uploaded pack path.');
+    spec.modpack = { source: 'upload', ref: mp.ref };
+    if (mp.title) spec.modpack.title = String(mp.title).slice(0, 120);
+  } else if (input.type === 'MODRINTH' || input.type === 'AUTO_CURSEFORGE') {
     const mp = input.modpack;
     if (!mp?.ref) throw new SpecError('Pick a modpack.');
     spec.modpack = { source: input.type === 'MODRINTH' ? 'modrinth' : 'curseforge', ref: mp.ref };

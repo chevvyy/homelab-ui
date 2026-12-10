@@ -7,6 +7,7 @@ import { parseProperties, redactPropertiesText, restoreSecrets, updateProperties
 import { McError, Minecraft, type McDeps } from '../src/minecraft/service.js';
 import { ANN_SPEC, memoryResources, parseGamerule, parseList, parseTps, readSpec, renderServer, serverStatus, specPatch, suggestJava, validateCreate, type McSpec } from '../src/minecraft/spec.js';
 import { Catalog, neoforgeToMc } from '../src/minecraft/versions.js';
+import { detectPack, idFromFileName, memoryForMods, safeFileName } from '../src/minecraft/modpack.js';
 
 // ---- pure helpers ---------------------------------------------------------------------------------
 
@@ -148,7 +149,9 @@ test('server.properties edits keep comments and hide the RCON password', () => {
 
 // ---- service with fakes -----------------------------------------------------------------------------
 
-function fakeCluster(opts: { playitFail?: string; quotaUsed?: string; jobFails?: boolean } = {}) {
+function fakeCluster(opts: { playitFail?: string; quotaUsed?: string; jobFails?: boolean; pack?: any } = {}) {
+  const uploads = new Map<string, number>();
+  const execLog: string[] = [];
   const objs = new Map<string, any>(); // "<kind>/<name>"
   const calls: string[] = [];
   const audits: { action: string; ok: boolean; detail: unknown }[] = [];
@@ -210,6 +213,16 @@ function fakeCluster(opts: { playitFail?: string; quotaUsed?: string; jobFails?:
     exec: async (_ns, _pod, _c, cmd, o = {}) => {
       const [, , script, , ...args] = cmd;
       const path = args[0];
+      execLog.push(script.slice(0, 40));
+      if (script.includes('OFFSET')) {
+        const cur = uploads.get(path) ?? 0;
+        if (String(cur) !== args[1]) return { stdout: Buffer.alloc(0), stderr: `OFFSET ${cur}`, code: 6 };
+        uploads.set(path, cur + (o.stdin as Buffer).length);
+        return { stdout: Buffer.from(String(uploads.get(path))), stderr: '', code: 0 };
+      }
+      if (script.startsWith('mkdir -p /data/.modpacks && stat')) return { stdout: Buffer.from(String(uploads.get(path) ?? 0)), stderr: '', code: 0 };
+      if (script.includes('python3 -c "$2"')) return { stdout: Buffer.from(JSON.stringify(opts.pack ?? {})), stderr: `${uploads.get(path) ?? 0}\n`, code: 0 };
+      if (script.includes('python3 -c "$1"')) return { stdout: Buffer.from('42'), stderr: '', code: 0 };
       if (path && path.startsWith('/') && !path.startsWith('/data')) return { stdout: Buffer.alloc(0), stderr: 'OUTSIDE', code: 3 };
       if (o.stdin !== undefined) {
         files.set(path, String(o.stdin));
@@ -251,7 +264,8 @@ function fakeCluster(opts: { playitFail?: string; quotaUsed?: string; jobFails?:
   const mc = new Minecraft(deps);
   const runPod = (id: string) => pods.push({ ...running(), metadata: { name: `mc-${id}-abc`, labels: { 'app.kubernetes.io/name': `mc-${id}` } } });
   const putSecret = (id: string) => objs.set(`secrets/mc-${id}-rcon`, { data: { password: Buffer.from('pw-from-secret').toString('base64') } });
-  return { mc, objs, calls, audits, rconLog, files, settings, pods, runPod, putSecret };
+  const runFilesPod = (id: string) => pods.push({ metadata: { name: `mc-${id}-files`, labels: { 'homelab.io/mc-role': 'files' } }, spec: {}, status: { phase: 'Running', containerStatuses: [{ name: 'files', state: { running: {} } }] } });
+  return { mc, objs, calls, audits, rconLog, files, settings, pods, runPod, putSecret, runFilesPod, uploads, execLog };
 }
 
 test('create: secret with generated password (never returned), then SSA PVC/Deployment/Service', async () => {
@@ -414,4 +428,107 @@ test('playit client maps the envelope and auth errors without leaking the key', 
   const s2 = await none.state();
   assert.equal(s2.configured, false);
   assert.match(s2.error!, /playit-agent/);
+});
+
+// ---- drag-and-drop modpacks -------------------------------------------------------------------------
+
+test('detect: ATM-style server pack (top folder, variables.txt, NeoForge installer)', () => {
+  const names = ['ServerFiles-4.2/', 'ServerFiles-4.2/mods/a.jar', 'ServerFiles-4.2/mods/b.jar', 'ServerFiles-4.2/neoforge-21.1.77-installer.jar', 'ServerFiles-4.2/startserver.sh', 'ServerFiles-4.2/variables.txt'];
+  const d = detectPack('ServerFiles-4.2.zip', names, { 'ServerFiles-4.2/variables.txt': 'MINECRAFT_VERSION=1.21.1\nMODLOADER=NeoForge\nMODLOADER_VERSION=21.1.77\n' });
+  assert.equal(d.kind, 'serverpack');
+  assert.equal(d.prefix, 'ServerFiles-4.2/');
+  assert.deepEqual([d.type, d.mc, d.loader, d.loaderVersion, d.mods], ['NEOFORGE', '1.21.1', 'NEOFORGE', '21.1.77', 2]);
+  assert.equal(d.problem, undefined);
+});
+
+test('detect: NeoForge installer only -> MC version from the NeoForge number; Forge installer; Fabric libraries', () => {
+  const n = detectPack('x.zip', ['mods/a.jar', 'neoforge-21.1.200-installer.jar'], {});
+  assert.deepEqual([n.type, n.mc, n.loaderVersion], ['NEOFORGE', '1.21.1', '21.1.200']);
+  const f = detectPack('x.zip', ['mods/a.jar', 'forge-1.20.1-47.3.0-installer.jar'], {});
+  assert.deepEqual([f.type, f.mc, f.loaderVersion], ['FORGE', '1.20.1', '47.3.0']);
+  const fa = detectPack('x.zip', ['mods/a.jar', 'fabric-server-launch.jar', 'libraries/net/fabricmc/fabric-loader/0.16.9/fabric-loader-0.16.9.jar', '.fabric/server/1.20.1-server.jar'], {});
+  assert.deepEqual([fa.type, fa.mc, fa.loader, fa.loaderVersion], ['FABRIC', '1.20.1', 'FABRIC', '0.16.9']);
+  const custom = detectPack('x.zip', ['mods/a.jar', 'fabric-server-launch.jar'], {});
+  assert.deepEqual([custom.type, custom.customServer], ['CUSTOM', '/data/fabric-server-launch.jar']);
+  assert.match(custom.problem!, /Minecraft version/);
+});
+
+test('detect: .mrpack and CurseForge client export (explains the Server Pack download)', () => {
+  const m = detectPack('Pack 1.0.mrpack', ['modrinth.index.json', 'overrides/config/x.toml'], { 'modrinth.index.json': JSON.stringify({ name: 'Cool Pack', versionId: '1.0', dependencies: { minecraft: '1.21.1', 'fabric-loader': '0.16.9' }, files: [{}, {}, {}] }) });
+  assert.deepEqual([m.kind, m.type, m.mc, m.loader, m.loaderVersion, m.mods, m.title], ['mrpack', 'MODRINTH', '1.21.1', 'FABRIC', '0.16.9', 3, 'Cool Pack 1.0']);
+  const cf = detectPack('ATM10-4.2.zip', ['manifest.json', 'modlist.html', 'overrides/config/a.toml'], { 'manifest.json': JSON.stringify({ manifestType: 'minecraftModpack', name: 'All the Mods 10', version: '4.2', minecraft: { version: '1.21.1', modLoaders: [{ id: 'neoforge-21.1.77', primary: true }] }, files: [] }) });
+  assert.equal(cf.kind, 'curseforge-client');
+  assert.match(cf.problem!, /Server Pack/);
+  assert.equal(cf.mc, '1.21.1');
+  assert.equal(detectPack('photos.zip', ['a.png'], {}).kind, 'unknown');
+});
+
+test('helpers: file names, id suggestion, memory by mod count', () => {
+  assert.equal(safeFileName('C:\\Users\\dev\\Downloads\\ATM 10 Server Files.zip'), 'ATM_10_Server_Files.zip');
+  assert.throws(() => safeFileName('evil.sh'), /zip/);
+  assert.equal(idFromFileName('All the Mods 10-ServerFiles-4.2.zip'), 'all-the-mods-10');
+  assert.equal(idFromFileName('Cobblemon Modpack 1.5.2.mrpack'), 'cobblemon-modpack');
+  assert.deepEqual([memoryForMods(20), memoryForMods(100), memoryForMods(250), memoryForMods(400)], ['4G', '6G', '8G', '10G']);
+});
+
+test('upload flow: draft volume + helper pod, resumable chunks, inspect, create unpacks then starts', async () => {
+  const pack = { count: 3, names: ['mods/a.jar', 'neoforge-21.1.77-installer.jar'], files: {} };
+  const t = fakeCluster({ pack });
+  const s0: any = await t.mc.startUpload('atm', { fileName: 'atm server.zip', size: 20 }, 'dev');
+  assert.equal(s0.ready, false); // helper pod not running yet
+  const pvc = t.objs.get('persistentvolumeclaims/mc-atm-data');
+  assert.equal(pvc.metadata.labels['homelab.io/mc-draft'], 'true');
+  assert.equal(pvc.spec.resources.requests.storage, '30Gi');
+  assert.equal(t.objs.get('pods/mc-atm-files').spec.nodeSelector['kubernetes.io/hostname'], 'home');
+  t.runFilesPod('atm');
+  assert.deepEqual(await t.mc.uploadStatus('atm', 'atm server.zip'), { ready: true, received: 0 });
+  assert.deepEqual(await t.mc.appendChunk('atm', 'atm server.zip', 0, Buffer.alloc(12)), { ok: true, received: 12 });
+  // a retried chunk at a stale offset tells the browser where to resume
+  assert.deepEqual(await t.mc.appendChunk('atm', 'atm server.zip', 0, Buffer.alloc(8)), { ok: false, received: 12 });
+  await t.mc.appendChunk('atm', 'atm server.zip', 12, Buffer.alloc(8));
+  const info = await t.mc.inspectUpload('atm', 'atm server.zip');
+  assert.deepEqual([info.kind, info.type, info.mc, info.loaderVersion, info.size, info.memory], ['serverpack', 'NEOFORGE', '1.21.1', '21.1.77', 20, '4G']);
+  // create from the upload: no new PVC, deployment at 0, unpack, helper gone, draft label cleared, start
+  await t.mc.create({ id: 'atm', type: 'NEOFORGE', version: '1.21.1', loaderVersion: '21.1.77', memory: '4G', java: 21, start: true, modpack: { source: 'upload', ref: '/data/.modpacks/atm_server.zip' }, upload: { file: 'atm_server.zip', prefix: '', kind: 'serverpack' } }, 'dev');
+  await t.mc.pending;
+  assert.ok(t.execLog.some((x) => x.startsWith('python3 -c "$1"')));
+  assert.ok(!t.objs.has('pods/mc-atm-files'));
+  const dep = t.objs.get('deployments/mc-atm');
+  assert.equal(dep.spec.replicas, 1);
+  const env = Object.fromEntries(dep.spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value]));
+  assert.deepEqual([env.TYPE, env.VERSION, env.NEOFORGE_VERSION], ['NEOFORGE', '1.21.1', '21.1.77']);
+  assert.deepEqual(dep.spec.template.spec.nodeSelector, { 'kubernetes.io/hostname': 'home' });
+  assert.equal(t.mc.backupState('atm').last?.ok, true);
+});
+
+test('upload: mrpack server points MODRINTH_MODPACK at the uploaded file; cancel removes only a draft', async () => {
+  const t = fakeCluster();
+  await t.mc.startUpload('mr', { fileName: 'pack.mrpack', size: 5 }, 'dev');
+  t.runFilesPod('mr');
+  await t.mc.create({ id: 'mr', type: 'MODRINTH', memory: '6G', java: 21, modpack: { source: 'upload', ref: '/data/.modpacks/pack.mrpack', title: 'Pack' }, upload: { file: 'pack.mrpack', prefix: '', kind: 'mrpack' } }, 'dev');
+  await t.mc.pending;
+  const env = Object.fromEntries(t.objs.get('deployments/mc-mr').spec.template.spec.containers[0].env.map((e: any) => [e.name, e.value]));
+  assert.equal(env.MODRINTH_MODPACK, '/data/.modpacks/pack.mrpack');
+  assert.ok(!t.execLog.some((x) => x.startsWith('python3 -c "$1"')), 'mrpacks are not unpacked by us');
+  await t.mc.startUpload('gone', { fileName: 'x.zip', size: 5 }, 'dev');
+  await t.mc.cancelUpload('gone', 'dev');
+  assert.ok(!t.objs.has('persistentvolumeclaims/mc-gone-data'));
+  await t.mc.cancelUpload('mr', 'dev');
+  assert.ok(t.objs.has('persistentvolumeclaims/mc-mr-data'), 'a real server keeps its volume');
+  await assert.rejects(t.mc.create({ id: 'nodraft', type: 'MODRINTH', memory: '6G', java: 21, modpack: { source: 'upload', ref: '/data/.modpacks/p.mrpack' }, upload: { file: 'p.mrpack', prefix: '', kind: 'mrpack' } }, 'dev'), /Upload the pack first/);
+});
+
+test('replace modpack on a stopped server: replace-mode unpack + env patch to the new loader', async () => {
+  const t = fakeCluster();
+  await t.mc.create({ id: 'a', type: 'NEOFORGE', version: '1.21.1', loaderVersion: '21.1.77', memory: '6G', java: 21 }, 'dev');
+  t.runFilesPod('a');
+  await t.mc.startUpload('a', { fileName: 'new.zip', size: 5 }, 'dev');
+  await t.mc.applyModpack('a', { file: 'new.zip', prefix: '', kind: 'serverpack', type: 'NEOFORGE', version: '1.21.1', loaderVersion: '21.1.90' }, 'dev');
+  await t.mc.pending;
+  const patch = t.objs.get('deployments/mc-a').patches.at(-1);
+  assert.deepEqual(patch.spec.template.spec.containers[0].env, [{ name: 'NEOFORGE_VERSION', value: '21.1.90' }]);
+  assert.equal(JSON.parse(patch.metadata.annotations['homelab.io/mc-spec']).modpack.ref, '/data/.modpacks/new.zip');
+  t.objs.get('deployments/mc-a').spec.replicas = 1;
+  t.runPod('a');
+  await assert.rejects(t.mc.startUpload('a', { fileName: 'new.zip', size: 5 }, 'dev'), /Stop the server/);
 });

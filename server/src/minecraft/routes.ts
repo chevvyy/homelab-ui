@@ -9,6 +9,7 @@ import { cache } from '../k8s/cache.js';
 import { K8sError, request } from '../k8s/client.js';
 import { execPod } from '../k8s/exec.js';
 import { metrics } from '../k8s/nodes.js';
+import { CHUNK_MAX } from './modpack.js';
 import { Playit } from './playit.js';
 import { rconCommand } from './rcon.js';
 import { Minecraft } from './service.js';
@@ -111,6 +112,18 @@ export function registerMinecraftRoutes(app: FastifyInstance, errorProblem: Erro
     return { files: await catalog.curseforgeFiles(key, String((req.params as any).mod)) };
   }));
   app.get('/api/minecraft/tunnels', read(() => minecraft.tunnels()));
+
+  // Drag-and-drop modpacks: chunked, resumable upload straight onto the server's volume.
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: CHUNK_MAX + 1024 }, (_req, body, done) => done(null, body));
+  app.post('/api/minecraft/uploads/:id/start', act('mc.upload.start', (req, b) => minecraft.startUpload(id(req), b, req.user.login)));
+  app.get('/api/minecraft/uploads/:id', read((req) => minecraft.uploadStatus(id(req), String((req.query as any).file ?? ''))));
+  app.put('/api/minecraft/uploads/:id/chunk', { bodyLimit: CHUNK_MAX + 1024 }, read((req) => {
+    const q = req.query as any;
+    return minecraft.appendChunk(id(req), String(q.file ?? ''), Number(q.offset ?? -1), req.body as Buffer);
+  }));
+  app.post('/api/minecraft/uploads/:id/inspect', read((req) => minecraft.inspectUpload(id(req), String((req.body as any)?.file ?? ''))));
+  app.delete('/api/minecraft/uploads/:id', act('mc.upload.cancel', (req) => minecraft.cancelUpload(id(req), req.user.login)));
+  app.post('/api/minecraft/:id/modpack', act('mc.modpack', (req, b) => minecraft.applyModpack(id(req), b, req.user.login)));
 
   app.post('/api/minecraft', act('mc.create', async (req, b) => {
     const res = await minecraft.create(b, req.user.login);

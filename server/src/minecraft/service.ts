@@ -2,6 +2,7 @@
 // per homelab-ops platform/minecraft/CONTRACT.md, including servers the controller did not create.
 // All cluster/RCON/HTTP access goes through injected deps so tests can run against fakes.
 import { posix } from 'node:path';
+import { CHUNK_MAX, DETECT_PY, detectPack, MAX_UPLOAD, memoryForMods, PACK_DIR, type PackInfo, safeFileName, UNPACK_PY } from './modpack.js';
 import type { Playit, PlayitState, PlayitTunnel } from './playit.js';
 import { HIDDEN, isSecretFile, parseProperties, redactProperties, redactPropertiesText, restoreSecrets, updateProperties } from './properties.js';
 import type { RconTarget } from './rcon.js';
@@ -21,6 +22,7 @@ import {
   type McSpec,
   type McStatus,
   memoryResources,
+  labels,
   names,
   parseGamerule,
   parseList,
@@ -28,6 +30,7 @@ import {
   POD_SECURITY,
   podPlacement,
   readSpec,
+  RESERVED_IDS,
   renderServer,
   serverStatus,
   snakeCase,
@@ -99,7 +102,7 @@ interface Live {
 }
 
 interface JobRun {
-  kind: 'backup' | 'restore';
+  kind: 'backup' | 'restore' | 'install';
   step: string;
   startedAt: number;
   job?: string;
@@ -311,19 +314,27 @@ export class Minecraft {
     const id = input.id.trim();
     const n = names(id);
     if (this.deployments().some((x) => this.idOf(x) === id) || (await this.exists('deployments', n.deployment))) throw new McError(`A server "${id}" already exists.`, 409);
-    if (await this.exists('persistentvolumeclaims', n.pvc)) throw new McError(`The world volume ${n.pvc} still exists (kept from a deleted server). Pick another id, or delete that volume first.`, 409);
+    const existingPvc = await this.exists('persistentvolumeclaims', n.pvc);
+    const draft = existingPvc?.metadata?.labels?.['homelab.io/mc-draft'] === 'true';
+    if (input.upload && !draft) throw new McError('Upload the pack first (no upload found for this id).', 409);
+    if (existingPvc && !draft) throw new McError(`The world volume ${n.pvc} still exists (kept from a deleted server). Pick another id, or delete that volume first.`, 409);
+    if (input.upload) {
+      if (!['mrpack', 'serverpack'].includes(input.upload.kind) || !/^([\w .()+-]{1,120}\/)?$/.test(input.upload.prefix ?? '')) throw new McError('Bad upload details.', 422);
+      safeFileName(input.upload.file);
+    }
     if (spec.type === 'AUTO_CURSEFORGE' && !(await this.curseforgeKey())) throw new McError('CurseForge modpacks need Dev\'s CurseForge API key in Secret minecraft/curseforge-api (key apiKey).', 422);
     const disk = Math.max(2, Math.min(200, Math.round(Number(input.diskGi ?? (spec.modpack ? 30 : 10)))));
     const sc = input.storageClass ?? this.d.storageClass ?? 'local-path';
     if (!['local-path', 'nfs-bulk'].includes(sc)) throw new McError('Storage must be local-path (node disk) or nfs-bulk (NAS).', 422);
-    const objs = renderServer(id, spec, { namespace: this.ns, images: this.d.images, node: this.d.node, storageClass: sc, diskGi: disk, settings: input.settings, replicas: input.start ? 1 : 0 });
+    const objs = renderServer(id, spec, { namespace: this.ns, images: this.d.images, node: this.d.node, storageClass: sc, diskGi: disk, settings: input.settings, replicas: input.start && !input.upload ? 1 : 0 });
     // Secret first (password generated here, never returned), then PVC, Deployment, Service.
     if (!(await this.exists('secrets', n.secret))) {
       await this.d.k8s('POST', this.path('secrets'), { body: { apiVersion: 'v1', kind: 'Secret', type: 'Opaque', metadata: { name: n.secret, namespace: this.ns, labels: { ...objs.service.metadata.labels } }, stringData: { password: this.d.randomPassword() } } });
     }
-    await this.apply('persistentvolumeclaims', objs.pvc);
+    if (!draft) await this.apply('persistentvolumeclaims', objs.pvc);
     await this.apply('deployments', objs.deployment);
     await this.apply('services', objs.service);
+    if (input.upload) this.install(id, input.upload, 'create', !!input.start, user);
     this.d.audit(user, 'mc.create', `minecraft/${id}`, true, { type: spec.type, version: spec.version, modpack: spec.modpack?.ref, memory: spec.memory, java: spec.java, disk, storageClass: sc });
     return { id, spec, started: !!input.start };
   }
@@ -481,8 +492,9 @@ export class Minecraft {
   // ---- Exec helpers -------------------------------------------------------------------------------
 
   private target(id: string): { pod: string; container: string } | undefined {
-    const dep = this.dep(id);
-    const pod = this.serverPods(dep).find((p) => !p.metadata.deletionTimestamp && p.status?.phase === 'Running' && (p.status?.containerStatuses ?? []).some((c: any) => c.state?.running));
+    if (!ID_RE.test(id)) throw new McError('Unknown server', 404);
+    const dep = this.deployments().find((x) => this.idOf(x) === id);
+    const pod = dep && this.serverPods(dep).find((p) => !p.metadata.deletionTimestamp && p.status?.phase === 'Running' && (p.status?.containerStatuses ?? []).some((c: any) => c.state?.running));
     if (pod) return { pod: pod.metadata.name, container: mainContainer(dep)?.name ?? 'mc' };
     const fp = this.filesPod(id);
     if (fp && fp.status?.phase === 'Running' && !fp.metadata.deletionTimestamp) return { pod: fp.metadata.name, container: 'files' };
@@ -500,10 +512,15 @@ export class Minecraft {
   async openFiles(id: string, user: string) {
     const dep = this.dep(id);
     if (this.status(dep).state !== 'stopped') throw new McError('Files are available directly while the server runs; this is only for stopped servers.', 409);
-    if (this.filesPod(id)) return { pod: names(id).files };
-    const spec = readSpec(dep);
+    const pvc = dep.spec?.template?.spec?.volumes?.find((v: any) => v.persistentVolumeClaim)?.persistentVolumeClaim?.claimName ?? names(id).pvc;
+    await this.ensureFilesPod(id, mainContainer(dep)?.image ?? imageFor(readSpec(dep).java, this.d.images), pvc);
+    this.d.audit(user, 'mc.files.open', `minecraft/${id}`, true);
+    return { pod: names(id).files };
+  }
+
+  private async ensureFilesPod(id: string, image: string, pvc: string) {
+    if (this.filesPod(id) || (await this.exists('pods', names(id).files))) return;
     const n = names(id);
-    const pvc = dep.spec?.template?.spec?.volumes?.find((v: any) => v.persistentVolumeClaim)?.persistentVolumeClaim?.claimName ?? n.pvc;
     const lbl = { 'app.kubernetes.io/name': n.files, 'homelab.io/app': 'minecraft', [LABEL_SERVER]: id, [LABEL_ROLE]: 'files' };
     await this.apply('pods', {
       apiVersion: 'v1',
@@ -520,7 +537,7 @@ export class Minecraft {
         containers: [
           {
             name: 'files',
-            image: mainContainer(dep)?.image ?? imageFor(spec.java, this.d.images),
+            image,
             command: ['sleep', '3600'],
             resources: { requests: { cpu: '10m', memory: '32Mi' }, limits: { memory: '256Mi' } },
             securityContext: CONTAINER_SECURITY,
@@ -536,13 +553,160 @@ export class Minecraft {
         ],
       },
     });
-    this.d.audit(user, 'mc.files.open', `minecraft/${id}`, true);
-    return { pod: n.files };
   }
 
   async closeFiles(id: string) {
     this.dep(id);
     await this.del('pods', names(id).files);
+  }
+
+  // ---- Uploaded modpacks (drag and drop) ------------------------------------------------------------
+
+  // Prepares a place to upload to: for a new server a draft volume (PVC labelled mc-draft) + the
+  // files helper pod; for an existing (stopped) server just the helper pod. Idempotent (resume).
+  async startUpload(id: string, b: { fileName: string; size: number; storageClass?: string; diskGi?: number }, user: string) {
+    if (!ID_RE.test(id) || RESERVED_IDS.includes(id)) throw new McError('Server id: 1-20 lowercase letters, digits or dashes, starting and ending with a letter or digit.', 422);
+    const file = safeFileName(b.fileName);
+    const size = Number(b.size);
+    if (!Number.isFinite(size) || size <= 0) throw new McError('Empty file.', 422);
+    if (size > MAX_UPLOAD) throw new McError('Packs over 4 GB are not supported here.', 413);
+    const n = names(id);
+    const dep = this.deployments().find((x) => this.idOf(x) === id);
+    if (dep) {
+      if (this.status(dep).state !== 'stopped') throw new McError('Stop the server before uploading a new pack.', 409);
+      if (this.runs.get(id)) throw new McError('A backup, restore or install is running for this server.', 409);
+      const pvc = dep.spec?.template?.spec?.volumes?.find((v: any) => v.persistentVolumeClaim)?.persistentVolumeClaim?.claimName ?? n.pvc;
+      await this.ensureFilesPod(id, mainContainer(dep)?.image ?? imageFor(readSpec(dep).java, this.d.images), pvc);
+    } else {
+      const pvc = await this.exists('persistentvolumeclaims', n.pvc);
+      if (pvc && pvc.metadata?.labels?.['homelab.io/mc-draft'] !== 'true') throw new McError(`The world volume ${n.pvc} still exists (kept from a deleted server). Pick another id.`, 409);
+      if (!pvc) {
+        const sc = b.storageClass ?? this.d.storageClass ?? 'local-path';
+        if (!['local-path', 'nfs-bulk'].includes(sc)) throw new McError('Storage must be local-path or nfs-bulk.', 422);
+        // Room for the archive, the unpacked server and the world.
+        const disk = Math.max(Number(b.diskGi) || 0, 30, Math.ceil((size * 3) / 1024 ** 3) + 20);
+        await this.apply('persistentvolumeclaims', {
+          apiVersion: 'v1',
+          kind: 'PersistentVolumeClaim',
+          metadata: { name: n.pvc, namespace: this.ns, labels: { ...labels(id), 'homelab.io/managed': 'true', 'app.kubernetes.io/part-of': this.ns, 'homelab.io/mc-draft': 'true' } },
+          spec: { storageClassName: sc, accessModes: ['ReadWriteOnce'], resources: { requests: { storage: `${Math.min(disk, 400)}Gi` } } },
+        });
+        this.d.audit(user, 'mc.upload.start', `minecraft/${id}`, true, { file, size, storageClass: sc });
+      }
+      await this.ensureFilesPod(id, imageFor(21, this.d.images), n.pvc);
+    }
+    return { id, file, ...(await this.uploadStatus(id, file).catch(() => ({ ready: false, received: 0 }))) };
+  }
+
+  async uploadStatus(id: string, fileName: string): Promise<{ ready: boolean; received: number }> {
+    const file = safeFileName(fileName);
+    if (!this.target(id)) return { ready: false, received: 0 };
+    const r = await this.sh(id, `mkdir -p ${PACK_DIR} && stat -c %s -- "$1" 2>/dev/null || echo 0`, [`${PACK_DIR}/${file}`]);
+    return { ready: true, received: Number(r.stdout.toString().trim()) || 0 };
+  }
+
+  // Appends one chunk at `offset`; a mismatch returns the size on disk so the browser resumes there.
+  async appendChunk(id: string, fileName: string, offset: number, chunk: Buffer) {
+    const file = safeFileName(fileName);
+    if (!Buffer.isBuffer(chunk) || !chunk.length) throw new McError('Empty chunk.', 400);
+    if (chunk.length > CHUNK_MAX) throw new McError('Chunk too large.', 413);
+    if (offset + chunk.length > MAX_UPLOAD) throw new McError('Packs over 4 GB are not supported here.', 413);
+    const r = await this.sh(id, `mkdir -p ${PACK_DIR}; s=$(stat -c %s -- "$1" 2>/dev/null || echo 0); [ "$s" = "$2" ] || { echo "OFFSET $s" >&2; exit 6; }; cat >> "$1" && stat -c %s -- "$1"`, [`${PACK_DIR}/${file}`, String(offset)], { stdin: chunk, timeoutMs: 120_000 });
+    if (r.code === 6) return { ok: false, received: Number(/OFFSET (\d+)/.exec(r.stderr)?.[1] ?? 0) };
+    if (r.code !== 0) throw new McError(`Writing the upload failed: ${r.stderr.trim() || r.code}`, 502);
+    return { ok: true, received: Number(r.stdout.toString().trim()) };
+  }
+
+  // Reads the uploaded archive in the pod and works out what it is and what it needs.
+  async inspectUpload(id: string, fileName: string): Promise<PackInfo & { file: string; size: number; java?: number; javaSource?: string; memory: string }> {
+    const file = safeFileName(fileName);
+    const r = await this.sh(id, 'stat -c %s -- "$1" >&2; python3 -c "$2" "$1"', [`${PACK_DIR}/${file}`, DETECT_PY], { timeoutMs: 120_000, maxBytes: 32 * 1024 * 1024 });
+    if (r.code !== 0) throw new McError(`Could not read the uploaded file: ${r.stderr.trim().split('\n').pop() || r.code}`, 502);
+    const size = Number(r.stderr.trim().split('\n')[0]) || 0;
+    let raw: any;
+    try {
+      raw = JSON.parse(r.stdout.toString('utf8'));
+    } catch {
+      throw new McError('Could not read the uploaded file.', 502);
+    }
+    if (raw.error) return { kind: 'unknown', prefix: '', mods: 0, evidence: [], problem: `That file is not a zip archive (${raw.error}). Download it again; it may be incomplete.`, file, size, memory: '4G' };
+    const info = detectPack(file, raw.names ?? [], raw.files ?? {});
+    let java: number | undefined;
+    let javaSource: string | undefined;
+    if (info.mc) {
+      const j = await this.d.catalog.java(info.mc).catch(() => undefined);
+      java = j?.java;
+      javaSource = j?.source;
+    }
+    return { ...info, file, size, java, javaSource, memory: memoryForMods(info.mods) };
+  }
+
+  // Abandon a new-server upload: helper pod + draft volume go away (never a real server's volume).
+  async cancelUpload(id: string, user: string) {
+    if (!ID_RE.test(id)) throw new McError('Unknown server', 404);
+    const n = names(id);
+    if (this.deployments().some((x) => this.idOf(x) === id)) {
+      await this.del('pods', n.files);
+      return { ok: true };
+    }
+    const pvc = await this.exists('persistentvolumeclaims', n.pvc);
+    await this.del('pods', n.files);
+    if (pvc?.metadata?.labels?.['homelab.io/mc-draft'] === 'true') await this.del('persistentvolumeclaims', n.pvc);
+    this.d.audit(user, 'mc.upload.cancel', `minecraft/${id}`, true);
+    return { ok: true };
+  }
+
+  // Replace/Update the modpack of an existing (stopped) server with an uploaded archive.
+  async applyModpack(id: string, b: { file: string; prefix: string; kind: 'mrpack' | 'serverpack'; type: string; version?: string; loaderVersion?: string; customServer?: string; java?: number; title?: string; start?: boolean }, user: string) {
+    const dep = this.dep(id);
+    if (this.status(dep).state !== 'stopped') throw new McError('Stop the server first.', 409);
+    if (this.runs.get(id)) throw new McError('A backup, restore or install is running for this server.', 409);
+    const file = safeFileName(b.file);
+    const old = readSpec(dep);
+    const type = String(b.type).toUpperCase() as McSpec['type'];
+    const next: McSpec = { ...old, type, version: b.version || old.version, loaderVersion: b.loaderVersion || undefined, customServer: type === 'CUSTOM' ? b.customServer : undefined, java: (Number(b.java) || old.java) as McSpec['java'], modpack: { source: 'upload', ref: `${PACK_DIR}/${file}`, ...(b.title ? { title: b.title } : {}) } };
+    validateCreate({ id, type: next.type, version: next.version, loaderVersion: next.loaderVersion, memory: next.memory, java: next.java, modpack: next.modpack, customServer: next.customServer });
+    if (!['mrpack', 'serverpack'].includes(b.kind) || !/^([\w .()+-]{1,120}\/)?$/.test(b.prefix ?? '')) throw new McError('Bad upload details.', 422);
+    const c = mainContainer(dep);
+    const current = Object.fromEntries((c?.env ?? []).filter((e: any) => e.value !== undefined).map((e: any) => [e.name, String(e.value)]));
+    const patch = specPatch(old, next, c?.name ?? 'mc', this.d.images, current);
+    this.install(id, { file, prefix: b.prefix ?? '', kind: b.kind }, 'replace', !!b.start, user, patch);
+    return { started: true };
+  }
+
+  // Background: unpack a server pack into /data (mrpacks are installed by the image itself), then
+  // apply the spec patch (replace), drop the helper pod and start if asked.
+  private install(id: string, up: { file: string; prefix: string; kind: string }, mode: 'create' | 'replace', start: boolean, user: string, patch?: any) {
+    const run: JobRun = { kind: 'install', step: 'preparing', startedAt: this.d.now() };
+    this.runs.set(id, run);
+    const p = (async () => {
+      try {
+        if (up.kind === 'serverpack') {
+          run.step = `unpacking ${up.file} into /data`;
+          const r = await this.sh(id, 'python3 -c "$1" "$2" "$3" "$4"', [UNPACK_PY, `${PACK_DIR}/${safeFileName(up.file)}`, up.prefix, mode], { timeoutMs: 30 * 60_000 });
+          if (r.code !== 0) throw new McError(`Unpacking failed: ${r.stderr.trim().split('\n').pop() || r.code}`, 502);
+          run.step = `unpacked ${r.stdout.toString().trim()} files`;
+        } else if (mode === 'replace') {
+          // The image installs the .mrpack on start; clear the previous pack's mods so none linger.
+          run.step = 'clearing the old mods folder';
+          await this.sh(id, 'rm -rf /data/mods', []);
+        }
+        if (patch) await this.d.k8s('PATCH', this.path('deployments', names(id).deployment), { contentType: 'application/strategic-merge-patch+json', body: patch });
+        await this.del('pods', names(id).files);
+        if (mode === 'create') await this.d.k8s('PATCH', this.path('persistentvolumeclaims', names(id).pvc), { contentType: 'application/merge-patch+json', body: { metadata: { labels: { 'homelab.io/mc-draft': null } } } });
+        if (start) {
+          run.step = 'starting';
+          await this.checkQuota(this.dep(id));
+          await this.scale(names(id).deployment, 1);
+        }
+        this.finish(id, 'install', true, `Modpack ${up.file} installed${start ? '; the server is starting (first start installs the loader and can take several minutes)' : '; start the server when ready'}.`, user);
+      } catch (e: any) {
+        this.finish(id, 'install', false, `Install failed: ${e.message}`, user);
+      } finally {
+        this.runs.delete(id);
+      }
+    })();
+    this.pending = p;
   }
 
   // ---- Files --------------------------------------------------------------------------------------
